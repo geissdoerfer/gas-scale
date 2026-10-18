@@ -75,14 +75,9 @@ def make_qr_image(payload: str):
     return qr.make_image(fill_color="black", back_color="white").convert("RGB")
 
 
-def draw_label(c: canvas.Canvas, x: float, y: float, w: float, h: float, device_id: str, secret: str, show_border: bool) -> None:
+def draw_label(c: canvas.Canvas, x: float, y: float, h: float, device_id: str, secret: str) -> None:
     """Draw one label with its bottom-left corner at (x, y)."""
     pad = 3 * mm
-
-    if show_border:
-        c.setStrokeColorRGB(0.75, 0.75, 0.75)
-        c.setLineWidth(0.3)
-        c.rect(x, y, w, h)
 
     qr_size = h - 2 * pad
     qr_img = make_qr_image(f"{device_id}:{secret}")
@@ -110,7 +105,6 @@ def build_sheet(
     margin_x: float,
     margin_y: float,
     gap: float,
-    show_border: bool,
 ) -> None:
     page_w, page_h = A4
     usable_w = page_w - 2 * margin_x
@@ -129,7 +123,7 @@ def build_sheet(
             x = margin_x + col * (label_w + gap)
             # row 0 is the top row; y is measured from the bottom of the page.
             y = page_h - margin_y - (row + 1) * label_h - row * gap
-            draw_label(c, x, y, label_w, label_h, device_id, secrets_by_id[device_id], show_border)
+            draw_label(c, x, y, label_h, device_id, secrets_by_id[device_id])
         c.showPage()
 
     c.save()
@@ -147,7 +141,6 @@ def main() -> None:
     parser.add_argument("--margin-x", type=float, default=10.0, help="Left/right page margin in mm (default: 10)")
     parser.add_argument("--margin-y", type=float, default=10.0, help="Top/bottom page margin in mm (default: 10)")
     parser.add_argument("--gap", type=float, default=2.0, help="Gap between labels in mm (default: 2)")
-    parser.add_argument("--no-borders", action="store_true", help="Don't draw cutting-guide borders around labels")
     args = parser.parse_args()
 
     script_dir = Path(__file__).resolve().parent
@@ -179,7 +172,6 @@ def main() -> None:
         margin_x=args.margin_x * mm,
         margin_y=args.margin_y * mm,
         gap=args.gap * mm,
-        show_border=not args.no_borders,
     )
 
     print(f"Generated {len(device_ids)} labels ({new_count} new secret(s)) across "
