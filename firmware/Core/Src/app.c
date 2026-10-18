@@ -53,6 +53,16 @@ static void WaitForChargerFirstConnect(void) {
   // interrupt, which would otherwise make the loop below exit immediately
   // on its first check, same as test_main.c's TestChargerGpio() does.
   charger_connect_flag = 0;
+
+  // The flag only ever gets set by a rising edge, but the charger may
+  // already be connected (pin already high) before this ever runs - no
+  // edge will occur in that case, so check the level directly first or
+  // this would wait in STOP2 forever.
+  if (HAL_GPIO_ReadPin(ChargerDetect_GPIO_Port, ChargerDetect_Pin) ==
+      GPIO_PIN_SET) {
+    return;
+  }
+
   while (!charger_connect_flag) {
     Power_EnterStop2Mode();
   }
@@ -84,7 +94,7 @@ int main(void) {
 
   HAL_GPIO_WritePin(Led_GPIO_Port, Led_Pin, GPIO_PIN_SET);
 
-  printf("Oh hello there!\r\n");
+  printf("%s starting up\r\n", dev_name);
 
   // On first start, wait for the charger to be connected once before
   // proceeding, then permanently clear the first-start flag. RTC init is
