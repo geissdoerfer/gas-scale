@@ -8,7 +8,7 @@
 
 #define SAMPLE_INTERVAL_MINUTES 1
 
-#define SAMPLE_QUEUE_LENGTH 32
+#define SAMPLE_QUEUE_LENGTH 256
 #define SAMPLE_TASK_FLAG_RTC_TICK 0x01u
 
 // Once the backlog exceeds this many samples, SendTask is worth waking
