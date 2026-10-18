@@ -7,7 +7,6 @@
  */
 
 #include "hx711.h"
-#include "cmsis_os2.h"
 #include "main.h"
 #include "stm32u0xx_hal.h"
 
@@ -47,16 +46,16 @@ bool HX711_IsReady(void) {
 int32_t HX711_Read(HX711_Gain_t gain) {
   uint32_t data = 0;
 
-  // Wait for HX711 to be ready (DOUT goes low). Yield instead of spinning
-  // tight - each conversion can take ~100ms (10SPS), and a plain busy-wait
-  // here pegs the CPU at full Run-mode current for that whole window,
-  // 32 times per sample, completely bypassing FreeRTOS tickless idle.
+  // Wait for HX711 to be ready (DOUT goes low). Plain busy-wait, no yield:
+  // this file is shared between the RTOS production app and test_main.c's
+  // bare-metal firmware (which never starts a scheduler), so it can't call
+  // any RTOS API like osDelay() - doing so hung test_main.c the moment it
+  // needed to wait here at all.
   uint32_t timeout = HAL_GetTick() + 1000;
   while (!HX711_IsReady()) {
     if (HAL_GetTick() > timeout) {
       return 0; // Timeout
     }
-    osDelay(1);
   }
 
   // Read 24 bits (MSB first)
