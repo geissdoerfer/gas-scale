@@ -5,7 +5,7 @@
     <div class="container device-detail-container">
       <div class="detail-header">
         <button @click="goBack" class="btn btn-secondary">← Back</button>
-        <h2 class="detail-title">{{ device?.name || device?.device_id }}</h2>
+        <h2 class="detail-title">{{ device?.device_id }}</h2>
       </div>
 
       <div v-if="error" class="error-banner">
@@ -25,10 +25,6 @@
             <div class="info-item">
               <span class="info-label">Device ID:</span>
               <span class="info-value">{{ device.device_id }}</span>
-            </div>
-            <div class="info-item">
-              <span class="info-label">Name:</span>
-              <span class="info-value">{{ device.name || 'N/A' }}</span>
             </div>
             <div class="info-item">
               <span class="info-label">Status:</span>

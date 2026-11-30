@@ -10,7 +10,7 @@ or CSV import) before it can publish sensor readings.
 
 Usage:
     python register_device.py --device-id bbc456 --secret AbCdEf1234567890 \\
-        --name "Kitchen bottle" --admin-username admin --admin-password admin123
+        --admin-username admin --admin-password admin123
 
     # Prompts for the admin password instead of passing it on the command line:
     python register_device.py --device-id bbc456 --secret AbCdEf1234567890 --admin-username admin
@@ -72,7 +72,7 @@ def main():
         epilog="""
 Examples:
   # Provision a device, prompting for the admin password
-  %(prog)s --device-id bbc456 --secret AbCdEf1234567890 --name "Kitchen bottle" --admin-username admin
+  %(prog)s --device-id bbc456 --secret AbCdEf1234567890 --admin-username admin
 
   # Non-interactive (e.g. from another script)
   %(prog)s --device-id bbc456 --secret AbCdEf1234567890 --admin-username admin --admin-password admin123
@@ -90,7 +90,6 @@ admin UI's CSV import instead of calling this script in a loop.
 
     parser.add_argument("--device-id", required=True, help="Unique device ID (matches what the firmware publishes to sensors/<device_id>/data)")
     parser.add_argument("--secret", required=True, help="Pairing secret already printed on the device's QR label (e.g. from labels/output/device_secrets.csv)")
-    parser.add_argument("--name", default=None, help="Human-readable device name")
     parser.add_argument("--description", default=None, help="Optional description")
     parser.add_argument(
         "--offset", type=float, default=0.0,
@@ -122,7 +121,6 @@ admin UI's CSV import instead of calling this script in a loop.
     device = api_post(args.api_url, "/devices", {
         "device_id": args.device_id,
         "pairing_secret": args.secret,
-        "name": args.name,
         "description": args.description,
         "offset": args.offset,
         "gain": args.gain,

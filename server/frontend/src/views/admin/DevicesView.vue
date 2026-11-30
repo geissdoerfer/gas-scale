@@ -25,7 +25,6 @@
           <thead>
             <tr>
               <th>Device ID</th>
-              <th>Name</th>
               <th>Description</th>
               <th>Offset</th>
               <th>Gain</th>
@@ -36,7 +35,6 @@
           <tbody>
             <tr v-for="device in devices" :key="device.id">
               <td>{{ device.device_id }}</td>
-              <td>{{ device.name || 'N/A' }}</td>
               <td>{{ device.description || 'N/A' }}</td>
               <td>{{ device.offset }}</td>
               <td>{{ device.gain }}</td>
@@ -69,11 +67,6 @@
           <div v-if="!editingDevice" class="form-group">
             <label class="form-label">Pairing secret</label>
             <input v-model="deviceForm.pairing_secret" type="text" class="form-input" required />
-          </div>
-
-          <div class="form-group">
-            <label class="form-label">Name</label>
-            <input v-model="deviceForm.name" type="text" class="form-input" />
           </div>
 
           <div class="form-group">
@@ -219,7 +212,6 @@ const importResult = ref(null)
 const deviceForm = ref({
   device_id: '',
   pairing_secret: '',
-  name: '',
   description: '',
   offset: 0,
   gain: 1,
@@ -274,7 +266,6 @@ const editDevice = (device) => {
   editingDevice.value = device
   deviceForm.value = {
     device_id: device.device_id,
-    name: device.name,
     description: device.description,
   }
 }
@@ -349,7 +340,6 @@ const submitDevice = async () => {
   try {
     if (editingDevice.value) {
       await devicesAPI.update(editingDevice.value.device_id, {
-        name: deviceForm.value.name,
         description: deviceForm.value.description,
       })
     } else {
@@ -371,7 +361,6 @@ const closeModal = () => {
   deviceForm.value = {
     device_id: '',
     pairing_secret: '',
-    name: '',
     description: '',
     offset: 0,
     gain: 1,

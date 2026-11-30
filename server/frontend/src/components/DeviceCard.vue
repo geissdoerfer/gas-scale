@@ -1,11 +1,9 @@
 <template>
   <div class="device-card" @click="$emit('click')">
     <div class="device-header">
-      <h3 class="device-name">{{ device.name || device.device_id }}</h3>
+      <h3 class="device-name">{{ device.device_id }}</h3>
       <span :class="['device-status', statusClass]">{{ status }}</span>
     </div>
-
-    <p class="device-id">ID: {{ device.device_id }}</p>
 
     <div v-if="device.latest_reading" class="device-readings">
       <div class="reading-item">
@@ -92,7 +90,7 @@ const formatTime = (time) => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 8px;
+  margin-bottom: 16px;
 }
 
 .device-name {
@@ -127,12 +125,6 @@ const formatTime = (time) => {
 .status-unknown {
   background-color: #e5e7eb;
   color: #374151;
-}
-
-.device-id {
-  font-size: 14px;
-  color: #6b7280;
-  margin-bottom: 16px;
 }
 
 .device-readings {

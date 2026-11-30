@@ -53,7 +53,6 @@ class UserWithDevices(UserResponse):
 # Device Schemas
 class DeviceBase(BaseModel):
     device_id: str = Field(..., min_length=1, max_length=50)
-    name: Optional[str] = Field(None, max_length=100)
     description: Optional[str] = None
 
 
@@ -74,7 +73,6 @@ class DeviceCreate(DeviceBase):
 
 
 class DeviceUpdate(BaseModel):
-    name: Optional[str] = Field(None, max_length=100)
     description: Optional[str] = None
     offset: Optional[float] = None
     gain: Optional[float] = None

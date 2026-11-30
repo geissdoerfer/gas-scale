@@ -214,7 +214,6 @@ class TestCompleteFlow:
             json={
                 "device_id": "device_002",
                 "pairing_secret": "secret-device-002",
-                "name": "Test Device 2",
                 "description": "Another test device"
             },
             headers=headers

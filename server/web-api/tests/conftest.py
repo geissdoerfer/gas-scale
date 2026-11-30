@@ -117,7 +117,6 @@ def sample_device(db_session):
     """Create a sample device for testing."""
     device = models.Device(
         device_id="test_device_001",
-        name="Test Device",
         description="A test device"
     )
     db_session.add(device)

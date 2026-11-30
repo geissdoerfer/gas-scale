@@ -23,7 +23,6 @@ CREATE INDEX idx_users_email ON users(email);
 CREATE TABLE devices (
     id SERIAL PRIMARY KEY,
     device_id VARCHAR(50) UNIQUE NOT NULL,
-    name VARCHAR(100),
     description TEXT,
     -- No real calibration until an admin sets it (device creation UI / register_device.py
     -- --offset/--gain, or PATCH /devices/{device_id}/calibration). 0.0/1.0 means

@@ -72,7 +72,6 @@ def create_device(
     new_device = models.Device(
         device_id=device_data.device_id,
         pairing_secret=device_data.pairing_secret,
-        name=device_data.name,
         description=device_data.description,
         offset=device_data.offset,
         gain=device_data.gain
@@ -175,7 +174,6 @@ def get_device(
     device_dict = {
         "id": device.id,
         "device_id": device.device_id,
-        "name": device.name,
         "description": device.description,
         "offset": device.offset,
         "gain": device.gain,

@@ -131,7 +131,6 @@ def get_dashboard(
         dashboard_devices.append({
             "id": device.id,
             "device_id": device.device_id,
-            "name": device.name,
             "description": device.description,
             "offset": device.offset,
             "gain": device.gain,
