@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import ssl
-from datetime import datetime
+from datetime import datetime, timedelta
 import paho.mqtt.client as mqtt
 from config import Config
 from db_writer import DatabaseWriter
@@ -113,6 +113,10 @@ class MQTTIngestor:
             userdata: User data
             msg: Message object
         """
+        # Captured as early as possible so it's a close approximation of when the
+        # device actually published - age_ms is measured from this, below.
+        received_at = datetime.utcnow()
+
         try:
             # Parse topic to extract device_id
             topic_parts = msg.topic.split("/")
@@ -138,7 +142,7 @@ class MQTTIngestor:
                 return
 
             # Process message with device_id from topic
-            self._process_message(payload, device_id)
+            self._process_message(payload, device_id, received_at)
 
         except Exception as e:
             logger.error(
@@ -173,27 +177,28 @@ class MQTTIngestor:
 
         return True
 
-    def _process_message(self, payload: dict, device_id: str):
+    def _process_message(self, payload: dict, device_id: str, received_at: datetime):
         """
         Process valid message and write to database.
 
         Args:
             payload: Message payload dictionary
             device_id: Device identifier from topic
+            received_at: When this message was received (see _on_message)
         """
-        # Extract timestamp or use current time
-        if "timestamp" in payload:
-            try:
-                timestamp = datetime.fromisoformat(
-                    payload["timestamp"].replace("Z", "+00:00")
-                )
-            except (ValueError, AttributeError) as e:
-                logger.warning(
-                    f"Invalid timestamp format: {payload.get('timestamp')}, using server time"
-                )
-                timestamp = datetime.utcnow()
+        # The device buffers samples and sends several messages per connection, each
+        # stamped with age_ms - how long ago (in the device's own tick counter) that
+        # particular sample was taken relative to when it's being sent now (see
+        # firmware/Core/Src/send_task.c). Subtracting it from receipt time recovers
+        # each datapoint's real sample time instead of bunching them all onto the
+        # connection's receipt time.
+        age_ms = payload.get("age_ms")
+        if isinstance(age_ms, (int, float)) and age_ms >= 0:
+            timestamp = received_at - timedelta(milliseconds=age_ms)
         else:
-            timestamp = datetime.utcnow()
+            if age_ms is not None:
+                logger.warning(f"Invalid age_ms value: {age_ms!r}, using message receipt time")
+            timestamp = received_at
 
         # Extract sensor values (firmware sends 'value' for raw HX711 reading)
         raw_value = payload.get("val")

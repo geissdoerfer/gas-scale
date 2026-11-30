@@ -3,8 +3,9 @@
 MQTT Test Data Publisher
 
 Publishes random sensor data to MQTT broker for testing purposes.
-Simulates the firmware (firmware/scale/Core/Src/app.c), which publishes
-{"val": <raw HX711 reading>, "temp": <float>, "bat": <battery voltage>, "cnt": <radio init count>}.
+Simulates the firmware (firmware/Core/Src/send_task.c), which publishes
+{"val": <raw HX711 reading>, "temp": <float>, "bat": <battery voltage>,
+"cnt": <radio init count>, "age_ms": <ms since this sample was taken>}.
 
 Usage:
     python test_mqtt_publisher.py --device-id sensor_001 --rate 1.0
@@ -28,7 +29,7 @@ except ImportError:
 class SensorDataGenerator:
     """Generates realistic sensor data with some variation"""
 
-    def __init__(self, base_val=14.0, base_voltage=3.7, base_temp=23.0):
+    def __init__(self, base_val=14.0, base_voltage=3.7, base_temp=23.0, max_age_ms=0):
         self.base_val = base_val
         self.base_voltage = base_voltage
         self.base_temp = base_temp
@@ -36,6 +37,11 @@ class SensorDataGenerator:
         self.voltage_trend = 0.0
         self.temp_trend = 0.0
         self.cnt = random.randint(0, 100)
+        # Real devices buffer samples and send several per connection, each
+        # stamped with how long ago it was actually taken (see
+        # firmware/Core/Src/send_task.c) - max_age_ms > 0 simulates that,
+        # for exercising mqtt-ingestor's per-datapoint timestamp correction.
+        self.max_age_ms = max_age_ms
 
     def generate(self):
         """Generate a reading with realistic variations"""
@@ -66,6 +72,7 @@ class SensorDataGenerator:
             "temp": round(temp, 3),
             "bat": round(voltage, 3),
             "cnt": self.cnt,
+            "age_ms": random.randint(0, self.max_age_ms) if self.max_age_ms else 0,
         }
 
 
@@ -93,6 +100,7 @@ def publish_data(
     username=None,
     password=None,
     tls=False,
+    max_age_ms=0,
 ):
     """
     Publish sensor data at specified rate
@@ -108,6 +116,8 @@ def publish_data(
         username: MQTT username (optional)
         password: MQTT password (optional)
         tls: Connect using TLS (required by brokers like HiveMQ Cloud, typically on port 8883)
+        max_age_ms: Simulate buffered samples by giving each message a random
+            age_ms in [0, max_age_ms] instead of always 0 (immediate send)
     """
     # Create client with callback data
     userdata = {"publish_count": 0}
@@ -145,21 +155,23 @@ def publish_data(
 
     # Create data generator
     if mode == "realistic":
-        generator = SensorDataGenerator()
+        generator = SensorDataGenerator(max_age_ms=max_age_ms)
     elif mode == "random":
         generator = SensorDataGenerator(
             base_val=random.uniform(500, 3000),
             base_voltage=random.uniform(11.5, 13.0),
             base_temp=random.uniform(15, 30),
+            max_age_ms=max_age_ms,
         )
     else:  # stable
-        generator = SensorDataGenerator()
+        generator = SensorDataGenerator(max_age_ms=max_age_ms)
         # Override generate to return stable values
         generator.generate = lambda: {
             "val": 1500,
             "temp": 23.0,
             "bat": 12.6,
             "cnt": generator.cnt,
+            "age_ms": random.randint(0, max_age_ms) if max_age_ms else 0,
         }
 
     print(f"\nPublishing to topic: {topic}")
@@ -192,7 +204,8 @@ def publish_data(
                     f"[{message_count:4d}] Published: val={data['val']:5.2f}  "
                     f"bat={data['bat']:5.2f}V  "
                     f"temp={data['temp']:5.2f}°C  "
-                    f"cnt={data['cnt']}"
+                    f"cnt={data['cnt']}  "
+                    f"age_ms={data['age_ms']}"
                 )
             else:
                 print(f"✗ Publish failed: {result.rc}")
@@ -240,6 +253,10 @@ Examples:
 
   # Publish to HiveMQ Cloud (TLS on port 8883)
   %(prog)s --device-id sensor_001 --broker xxxx.s1.eu.hivemq.cloud --port 8883 --tls --username myuser --password mypass
+
+  # Simulate a device that buffers samples before sending (random age_ms up to 2 minutes),
+  # to exercise mqtt-ingestor's per-datapoint timestamp correction
+  %(prog)s --device-id sensor_001 --max-age-ms 120000
         """,
     )
 
@@ -310,6 +327,15 @@ Examples:
         help="Data generation mode: realistic (trending values), random (completely random), stable (constant values) (default: realistic)",
     )
 
+    parser.add_argument(
+        "--max-age-ms",
+        type=int,
+        default=0,
+        help="Simulate a device that buffered this sample before sending - each "
+        "message gets a random age_ms in [0, max] instead of always 0 (default: 0, "
+        "i.e. sent immediately)",
+    )
+
     args = parser.parse_args()
 
     # Validate rate
@@ -321,6 +347,10 @@ Examples:
     # Validate duration
     if args.duration is not None and args.duration <= 0:
         parser.error("Duration must be positive")
+
+    # Validate max age
+    if args.max_age_ms < 0:
+        parser.error("--max-age-ms must not be negative")
 
     # Validate credentials
     if args.password is not None and args.username is None:
@@ -338,6 +368,7 @@ Examples:
         username=args.username,
         password=args.password,
         tls=args.tls,
+        max_age_ms=args.max_age_ms,
     )
 
 
