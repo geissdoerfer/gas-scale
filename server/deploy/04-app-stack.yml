@@ -1,0 +1,126 @@
+---
+# Step 4: deploy the duoclean app stack (database, mqtt-ingestor, web-api,
+# frontend) via Docker Compose, on the same host as HiveMQ (03-hivemq.yml).
+#
+# The stack no longer runs its own broker (../broker/ and the old mosquitto
+# service in ../docker-compose.yml are gone) - mqtt-ingestor connects to
+# HiveMQ over TLS on 8883 instead, authenticating as the one MQTT user
+# 03-hivemq.yml provisions. Run 03-hivemq.yml first if you haven't.
+#
+# Secrets come from two local, untracked files - neither is synced to the
+# server as-is, both are only read by this playbook to fill in a generated
+# .env on the remote host:
+#   - ../hivemq_mqtt_credentials.txt (username/password 03-hivemq.yml also
+#     uses - MQTT auth is shared, not a separate credential)
+#   - app-secrets.yml, next to this playbook (see app-secrets.yml.example)
+#
+# Postgres (5432) is published to the host only on 127.0.0.1 - see the note
+# in ../docker-compose.yml. Firewall: run firewall.yml first if you haven't,
+# to open 8000 and 3000.
+#
+# Run as:
+#   ansible-playbook 04-app-stack.yml
+- name: Deploy the duoclean app stack via Docker Compose
+  hosts: server
+  gather_facts: true
+
+  vars:
+    repo_root: "{{ playbook_dir }}/.."
+
+  tasks:
+    - name: Install Docker prerequisites
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - rsync
+        state: present
+        update_cache: true
+      become: true
+
+    - name: Check whether Docker is already installed
+      ansible.builtin.command: docker --version
+      register: docker_version
+      failed_when: false
+      changed_when: false
+
+    - name: Install Docker via the official convenience script
+      ansible.builtin.shell: curl -fsSL https://get.docker.com | sh
+      when: docker_version.rc != 0
+      become: true
+
+    - name: Ensure Docker is enabled and running
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+      become: true
+
+    - name: Create app directory, owned by {{ ansible_user }}
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0750"
+      become: true
+
+    - name: Synchronize app source to the server
+      ansible.posix.synchronize:
+        src: "{{ repo_root }}/"
+        dest: "{{ app_dir }}/"
+        delete: true
+        rsync_opts:
+          - "--exclude=.git/"
+          - "--exclude=deploy/"
+          - "--exclude=.env"
+          - "--exclude=.env.*"
+          - "--exclude=hivemq_key.txt"
+          - "--exclude=hivemq_mqtt_credentials.txt"
+          - "--exclude=node_modules/"
+          - "--exclude=dist/"
+          - "--exclude=__pycache__/"
+          - "--exclude=*.pyc"
+          - "--exclude=.pytest_cache/"
+          - "--exclude=htmlcov/"
+          - "--exclude=.coverage"
+
+    - name: Read MQTT credentials from local file (same user HiveMQ was provisioned with)
+      ansible.builtin.set_fact:
+        app_mqtt_username: "{{ lookup('file', app_mqtt_credentials_file).splitlines()[0] | trim }}"
+        app_mqtt_password: "{{ lookup('file', app_mqtt_credentials_file).splitlines()[1] | trim }}"
+      no_log: true
+
+    - name: Load local app secrets
+      ansible.builtin.include_vars:
+        file: "{{ app_secrets_file }}"
+      no_log: true
+
+    - name: Refuse to continue with missing secrets
+      ansible.builtin.assert:
+        that:
+          - app_postgres_password | default('') | length > 0
+          - app_jwt_secret | default('') | length > 0
+          - app_cors_origins | default('') | length > 0
+        fail_msg: >-
+          deploy/app-secrets.yml is missing one or more required values
+          (app_postgres_password, app_jwt_secret, app_cors_origins) - see
+          deploy/app-secrets.yml.example.
+
+    - name: Write .env for the app stack
+      ansible.builtin.template:
+        src: templates/app.env.j2
+        dest: "{{ app_dir }}/.env"
+        mode: "0600"
+      no_log: true
+
+    - name: Ensure the app stack is running
+      ansible.builtin.command: docker compose up -d --build
+      args:
+        chdir: "{{ app_dir }}"
+      register: app_stack_up
+      become: true
+
+    - name: Show docker compose output
+      ansible.builtin.debug:
+        var: app_stack_up.stdout_lines

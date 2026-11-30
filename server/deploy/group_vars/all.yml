@@ -6,19 +6,33 @@ ssh_pub_key_file: "{{ lookup('env', 'HOME') }}/.ssh/id_rsa.pub"
 hivemq_domain: mqtt.nessie-circuits.de
 letsencrypt_email: commerce@nessie-circuits.de
 
+# duoclean app stack (04-app-stack.yml / ../../docker-compose.yml)
+app_dir: /opt/duoclean
+# MQTT credentials for the stack's mqtt-ingestor are NOT a separate secret -
+# it authenticates to HiveMQ above as the one MQTT user provisioned by
+# 03-hivemq.yml, read from the same local, untracked
+# hivemq_mqtt_credentials.txt file 03-hivemq.yml uses.
+app_mqtt_credentials_file: "{{ playbook_dir }}/../hivemq_mqtt_credentials.txt"
+# Secrets 04-app-stack.yml does not already get from hivemq_mqtt_credentials.txt
+# (postgres password, JWT secret, CORS origins) - local, untracked YAML file,
+# see deploy/app-secrets.yml.example for the format.
+app_secrets_file: "{{ playbook_dir }}/app-secrets.yml"
+
 # Note: postgres (5432) is intentionally NOT listed here - it must stay
-# unreachable from the internet. Control Center (8080) is also deliberately
-# excluded - it's bound to 127.0.0.1 on the host and reached via SSH tunnel.
+# unreachable from the internet (docker-compose.yml also binds its published
+# port to 127.0.0.1 as defense in depth - see the note there). Control
+# Center (8080) is also deliberately excluded - it's bound to 127.0.0.1 on
+# the host and reached via SSH tunnel.
 allowed_tcp_ports:
   - 22    # SSH
 
-  # duoclean app stack (../docker-compose.yml) - not yet deployed to this
-  # host, reserved for when it is.
-  - 1883  # MQTT (Mosquitto, plaintext)
-  - 9001  # MQTT over WebSockets
+  # duoclean app stack (04-app-stack.yml / ../../docker-compose.yml). MQTT
+  # itself is NOT listed here - the stack no longer runs its own broker, it
+  # uses HiveMQ below over TLS.
   - 8000  # web-api
   - 3000  # frontend
 
-  # HiveMQ (deploy/hivemq) - separate/unrelated to the stack above.
+  # HiveMQ (deploy/hivemq) - the broker for both the app stack above and
+  # field devices.
   - 8883  # MQTT over TLS
   - 80    # Let's Encrypt HTTP-01 challenge (certbot standalone + renewals)

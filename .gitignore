@@ -110,3 +110,4 @@ labels/output/
 # Secrets
 server/hivemq_key.txt
 server/hivemq_mqtt_credentials.txt
+server/deploy/app-secrets.yml

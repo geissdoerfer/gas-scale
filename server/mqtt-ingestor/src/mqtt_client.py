@@ -43,9 +43,8 @@ class MQTTIngestor:
     def _configure_tls(self):
         """Configure TLS/SSL for secure MQTT connection"""
         try:
-            # Check if CA certificate file exists
             if Config.MQTT_CA_CERT and os.path.isfile(Config.MQTT_CA_CERT):
-                # Use provided CA certificate
+                # Verify against an explicitly provided CA certificate
                 self.client.tls_set(
                     ca_certs=Config.MQTT_CA_CERT,
                     cert_reqs=ssl.CERT_REQUIRED,
@@ -55,16 +54,23 @@ class MQTTIngestor:
                     f"TLS configured with CA certificate: {Config.MQTT_CA_CERT}"
                 )
             else:
-                # Use insecure TLS without certificate verification
                 if Config.MQTT_CA_CERT:
-                    logger.warning(f"CA certificate not found: {Config.MQTT_CA_CERT}")
+                    logger.warning(
+                        f"CA certificate not found: {Config.MQTT_CA_CERT}; "
+                        "falling back to the system CA trust store"
+                    )
+                # ca_certs=None makes paho load the OS default trust store
+                # (ssl.SSLContext.load_default_certs()) - still fully
+                # verified, just not pinned to one specific file. This is
+                # what verifies a public CA-issued cert (e.g. the Let's
+                # Encrypt cert on mqtt.nessie-circuits.de) without having to
+                # ship a CA file in the image.
                 self.client.tls_set(
-                    cert_reqs=ssl.CERT_NONE, tls_version=ssl.PROTOCOL_TLS
+                    ca_certs=None,
+                    cert_reqs=ssl.CERT_REQUIRED,
+                    tls_version=ssl.PROTOCOL_TLS,
                 )
-                self.client.tls_insecure_set(True)
-                logger.warning(
-                    "TLS configured without certificate verification (insecure)"
-                )
+                logger.info("TLS configured using the system CA trust store")
         except Exception as e:
             logger.error(f"Failed to configure TLS: {e}")
             raise
