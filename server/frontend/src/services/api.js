@@ -80,6 +80,13 @@ export const devicesAPI = {
   list: () => api.get('/devices'),
   get: (deviceId) => api.get(`/devices/${deviceId}`),
   create: (deviceData) => api.post('/devices', deviceData),
+  bulkImport: (file) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return api.post('/devices/bulk-import', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
   update: (deviceId, deviceData) => api.put(`/devices/${deviceId}`, deviceData),
   delete: (deviceId) => api.delete(`/devices/${deviceId}`),
   calibrate: (deviceId, calibration) => api.patch(`/devices/${deviceId}/calibration`, calibration),

@@ -5,7 +5,10 @@
     <div class="container admin-container">
       <div class="admin-header">
         <h2 class="admin-title">Device Management</h2>
-        <button @click="showCreateModal = true" class="btn btn-primary">+ Create Device</button>
+        <div class="header-actions">
+          <button @click="showImportModal = true" class="btn btn-secondary">Upload CSV</button>
+          <button @click="showCreateModal = true" class="btn btn-primary">+ Create Device</button>
+        </div>
       </div>
 
       <div v-if="error" class="error-banner">
@@ -61,6 +64,11 @@
           <div class="form-group">
             <label class="form-label">Device ID</label>
             <input v-model="deviceForm.device_id" type="text" class="form-input" required :disabled="!!editingDevice" />
+          </div>
+
+          <div v-if="!editingDevice" class="form-group">
+            <label class="form-label">Pairing secret</label>
+            <input v-model="deviceForm.pairing_secret" type="text" class="form-input" required />
           </div>
 
           <div class="form-group">
@@ -125,39 +133,38 @@
       </div>
     </div>
 
-    <!-- Pairing Info Modal (shown once, right after a device is created) -->
-    <div v-if="pairingResult" class="modal" @click.self="closePairingModal">
+    <!-- CSV Import Modal -->
+    <div v-if="showImportModal" class="modal" @click.self="closeImportModal">
       <div class="modal-content">
-        <h3>Device created: {{ pairingResult.device_id }}</h3>
+        <h3>Import devices from CSV</h3>
 
-        <p class="pairing-warning">
-          This pairing secret is shown <strong>only now</strong> — the server won't return it
-          again. Print this as the device's QR label before closing this dialog.
+        <p class="field-hint">
+          Columns: <code>device_id,secret</code> - the file labels/generate_labels.py writes
+          (labels/output/device_secrets.csv). Rows for a device_id or secret that's already
+          in use are skipped and reported, not treated as an error.
         </p>
 
-        <div class="qr-wrapper">
-          <img v-if="pairingResult.qrDataUrl" :src="pairingResult.qrDataUrl" alt="Pairing QR code" class="qr-image" />
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Pairing secret</label>
-          <div class="copy-row">
-            <input type="text" :value="pairingResult.secret" readonly class="form-input" />
-            <button @click="copyToClipboard(pairingResult.secret)" class="btn btn-secondary btn-sm">Copy</button>
+        <form @submit.prevent="submitImport">
+          <div class="form-group">
+            <input type="file" accept=".csv,text/csv" @change="onImportFileChange" class="form-input" required />
           </div>
-        </div>
 
-        <div class="form-group">
-          <label class="form-label">QR payload</label>
-          <div class="copy-row">
-            <input type="text" :value="pairingResult.payload" readonly class="form-input" />
-            <button @click="copyToClipboard(pairingResult.payload)" class="btn btn-secondary btn-sm">Copy</button>
+          <div v-if="importResult" class="import-summary">
+            <p><strong>{{ importResult.created.length }}</strong> device(s) created.</p>
+            <ul v-if="importResult.skipped.length" class="import-skipped">
+              <li v-for="row in importResult.skipped" :key="row.device_id">
+                {{ row.device_id }} - {{ row.reason }}
+              </li>
+            </ul>
           </div>
-        </div>
 
-        <div class="modal-actions">
-          <button @click="closePairingModal" class="btn btn-primary">Done</button>
-        </div>
+          <div class="modal-actions">
+            <button type="button" @click="closeImportModal" class="btn btn-secondary">Close</button>
+            <button type="submit" class="btn btn-primary" :disabled="importing || !importFile">
+              {{ importing ? 'Importing...' : 'Import' }}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
 
@@ -191,7 +198,6 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import QRCode from 'qrcode'
 import { devicesAPI, usersAPI } from '@/services/api'
 import NavigationBar from '@/components/NavigationBar.vue'
 
@@ -205,10 +211,14 @@ const assigningDevice = ref(null)
 const calibratingDevice = ref(null)
 const submitting = ref(false)
 const calibrating = ref(false)
-const pairingResult = ref(null)
+const showImportModal = ref(false)
+const importFile = ref(null)
+const importing = ref(false)
+const importResult = ref(null)
 
 const deviceForm = ref({
   device_id: '',
+  pairing_secret: '',
   name: '',
   description: '',
   offset: 0,
@@ -342,13 +352,11 @@ const submitDevice = async () => {
         name: deviceForm.value.name,
         description: deviceForm.value.description,
       })
-      closeModal()
     } else {
-      const response = await devicesAPI.create(deviceForm.value)
-      closeModal()
-      await showPairingResult(response.data)
+      await devicesAPI.create(deviceForm.value)
     }
 
+    closeModal()
     await fetchDevices()
   } catch (err) {
     error.value = err.response?.data?.detail || 'Failed to save device'
@@ -357,38 +365,44 @@ const submitDevice = async () => {
   }
 }
 
-const showPairingResult = async (device) => {
-  const payload = `verolic://pair?device_id=${encodeURIComponent(device.device_id)}&secret=${encodeURIComponent(device.pairing_secret)}`
-  pairingResult.value = {
-    device_id: device.device_id,
-    secret: device.pairing_secret,
-    payload,
-    qrDataUrl: await QRCode.toDataURL(payload, { width: 240 }),
-  }
-}
-
-const closePairingModal = () => {
-  pairingResult.value = null
-}
-
-const copyToClipboard = async (text) => {
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch {
-    // Clipboard API unavailable (e.g. insecure context) - the field is still selectable/readable.
-  }
-}
-
 const closeModal = () => {
   showCreateModal.value = false
   editingDevice.value = null
   deviceForm.value = {
     device_id: '',
+    pairing_secret: '',
     name: '',
     description: '',
     offset: 0,
     gain: 1,
   }
+}
+
+const onImportFileChange = (event) => {
+  importFile.value = event.target.files[0] || null
+}
+
+const submitImport = async () => {
+  if (!importFile.value) return
+
+  importing.value = true
+  error.value = ''
+
+  try {
+    const response = await devicesAPI.bulkImport(importFile.value)
+    importResult.value = response.data
+    await fetchDevices()
+  } catch (err) {
+    error.value = err.response?.data?.detail || 'Failed to import devices'
+  } finally {
+    importing.value = false
+  }
+}
+
+const closeImportModal = () => {
+  showImportModal.value = false
+  importFile.value = null
+  importResult.value = null
 }
 
 const closeAssignModal = () => {
@@ -411,6 +425,24 @@ onMounted(() => {
   justify-content: space-between;
   align-items: center;
   margin-bottom: 32px;
+}
+
+.header-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.import-summary {
+  margin: 16px 0;
+  font-size: 14px;
+}
+
+.import-skipped {
+  max-height: 200px;
+  overflow-y: auto;
+  margin: 8px 0 0 0;
+  padding-left: 20px;
+  color: #6b7280;
 }
 
 .admin-title {
@@ -585,35 +617,4 @@ textarea.form-input {
   margin: -8px 0 16px 0;
 }
 
-.pairing-warning {
-  background-color: #fef3c7;
-  color: #92400e;
-  padding: 12px 16px;
-  border-radius: 8px;
-  font-size: 14px;
-  margin-bottom: 20px;
-}
-
-.qr-wrapper {
-  display: flex;
-  justify-content: center;
-  margin-bottom: 20px;
-}
-
-.qr-image {
-  width: 240px;
-  height: 240px;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-}
-
-.copy-row {
-  display: flex;
-  gap: 8px;
-}
-
-.copy-row .form-input {
-  font-family: monospace;
-  font-size: 13px;
-}
 </style>

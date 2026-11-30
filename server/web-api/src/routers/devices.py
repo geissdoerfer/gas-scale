@@ -1,9 +1,11 @@
 """
 Device management and query endpoints.
 """
+import csv
+import io
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from typing import List
@@ -52,16 +54,24 @@ def create_device(
     current_user: models.User = Depends(require_admin),
     db: Session = Depends(get_db)
 ):
-    """Create a new device (admin only)"""
-    # Check if device_id already exists
+    """Create a new device from an already-provisioned device_id + pairing_secret
+    (admin only) - see labels/generate_labels.py, which prints the QR label and records
+    the secret before the device exists here."""
     if db.query(models.Device).filter(models.Device.device_id == device_data.device_id).first():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Device ID already exists"
         )
 
+    if db.query(models.Device).filter(models.Device.pairing_secret == device_data.pairing_secret).first():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Pairing secret already in use by another device"
+        )
+
     new_device = models.Device(
         device_id=device_data.device_id,
+        pairing_secret=device_data.pairing_secret,
         name=device_data.name,
         description=device_data.description,
         offset=device_data.offset,
@@ -73,6 +83,60 @@ def create_device(
     db.refresh(new_device)
 
     return new_device
+
+
+@router.post("/bulk-import", response_model=schemas.BulkDeviceImportResult)
+def bulk_import_devices(
+    file: UploadFile = File(...),
+    current_user: models.User = Depends(require_admin),
+    db: Session = Depends(get_db)
+):
+    """
+    Bulk-provision devices from a CSV with "device_id" and "secret" columns - the format
+    labels/generate_labels.py writes (labels/output/device_secrets.csv), so a sheet of
+    already-printed labels can be registered in one upload instead of one-by-one.
+
+    Rows with a device_id or secret that's missing, blank, or already in use (either
+    already in the database, or duplicated earlier in the same file) are skipped and
+    reported rather than failing the whole upload.
+    """
+    raw = file.file.read().decode("utf-8-sig")
+    reader = csv.DictReader(io.StringIO(raw))
+
+    if not reader.fieldnames or "device_id" not in reader.fieldnames or "secret" not in reader.fieldnames:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="CSV must have 'device_id' and 'secret' columns"
+        )
+
+    existing_ids = {row[0] for row in db.query(models.Device.device_id).all()}
+    existing_secrets = {row[0] for row in db.query(models.Device.pairing_secret).all()}
+
+    created: List[str] = []
+    skipped: List[dict] = []
+
+    for row in reader:
+        device_id = (row.get("device_id") or "").strip()
+        secret = (row.get("secret") or "").strip()
+
+        if not device_id or not secret:
+            skipped.append({"device_id": device_id or "(blank)", "reason": "missing device_id or secret"})
+            continue
+        if device_id in existing_ids:
+            skipped.append({"device_id": device_id, "reason": "device_id already exists"})
+            continue
+        if secret in existing_secrets:
+            skipped.append({"device_id": device_id, "reason": "pairing secret already in use"})
+            continue
+
+        db.add(models.Device(device_id=device_id, pairing_secret=secret))
+        existing_ids.add(device_id)
+        existing_secrets.add(secret)
+        created.append(device_id)
+
+    db.commit()
+
+    return {"created": created, "skipped": skipped}
 
 
 @router.get("/{device_id}", response_model=schemas.DeviceWithLatestReading)

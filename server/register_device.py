@@ -2,18 +2,18 @@
 """
 Device Registration Script
 
-Provisions a new device in the Web API. mqtt-ingestor no longer auto-registers devices on
-first MQTT message - a device must be created here (or via the admin UI's "Create Device"
-form) before it can publish sensor readings. This is also the only time the device's
-pairing_secret is available, so print/save the QR payload this script prints - the API never
-returns the secret again after this call.
+Provisions a device in the Web API from an already-generated device_id + pairing_secret
+(e.g. from labels/generate_labels.py, which prints the QR label and records the secret
+before the device exists here). mqtt-ingestor no longer auto-registers devices on first
+MQTT message - a device must be created here (or via the admin UI's "Create Device" form
+or CSV import) before it can publish sensor readings.
 
 Usage:
-    python register_device.py --device-id bbc456 --name "Kitchen bottle" \\
-        --admin-username admin --admin-password admin123
+    python register_device.py --device-id bbc456 --secret AbCdEf1234567890 \\
+        --name "Kitchen bottle" --admin-username admin --admin-password admin123
 
     # Prompts for the admin password instead of passing it on the command line:
-    python register_device.py --device-id bbc456 --admin-username admin
+    python register_device.py --device-id bbc456 --secret AbCdEf1234567890 --admin-username admin
 """
 
 import argparse
@@ -72,20 +72,24 @@ def main():
         epilog="""
 Examples:
   # Provision a device, prompting for the admin password
-  %(prog)s --device-id bbc456 --name "Kitchen bottle" --admin-username admin
+  %(prog)s --device-id bbc456 --secret AbCdEf1234567890 --name "Kitchen bottle" --admin-username admin
 
   # Non-interactive (e.g. from another script)
-  %(prog)s --device-id bbc456 --admin-username admin --admin-password admin123
+  %(prog)s --device-id bbc456 --secret AbCdEf1234567890 --admin-username admin --admin-password admin123
 
   # Against a non-default API URL
-  %(prog)s --device-id bbc456 --admin-username admin --api-url https://api.example.com
+  %(prog)s --device-id bbc456 --secret AbCdEf1234567890 --admin-username admin --api-url https://api.example.com
 
   # With a known calibration fit (weight = (raw_value + offset) * gain)
-  %(prog)s --device-id bbc456 --admin-username admin --offset -256620.0 --gain -0.09121
+  %(prog)s --device-id bbc456 --secret AbCdEf1234567890 --admin-username admin --offset -256620.0 --gain -0.09121
+
+For registering many devices at once from labels/output/device_secrets.csv, use the web
+admin UI's CSV import instead of calling this script in a loop.
         """,
     )
 
     parser.add_argument("--device-id", required=True, help="Unique device ID (matches what the firmware publishes to sensors/<device_id>/data)")
+    parser.add_argument("--secret", required=True, help="Pairing secret already printed on the device's QR label (e.g. from labels/output/device_secrets.csv)")
     parser.add_argument("--name", default=None, help="Human-readable device name")
     parser.add_argument("--description", default=None, help="Optional description")
     parser.add_argument(
@@ -117,6 +121,7 @@ Examples:
     print(f"Creating device '{args.device_id}'...")
     device = api_post(args.api_url, "/devices", {
         "device_id": args.device_id,
+        "pairing_secret": args.secret,
         "name": args.name,
         "description": args.description,
         "offset": args.offset,
@@ -130,9 +135,7 @@ Examples:
     print(f"  Calibration:    offset={device['offset']}, gain={device['gain']}")
     print(f"  Pairing secret: {device['pairing_secret']}")
     print(f"  QR payload:     {pairing_payload}")
-    print("-" * 60)
-    print("\nThis secret is shown ONLY now - the API never returns it again. Print the QR")
-    print("below (or encode the payload above) as the device's label.\n")
+    print("-" * 60 + "\n")
     print_qr(pairing_payload)
 
 

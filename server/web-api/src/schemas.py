@@ -58,6 +58,10 @@ class DeviceBase(BaseModel):
 
 
 class DeviceCreate(DeviceBase):
+    # Printed on the device's label (QR code) before the device is ever created here -
+    # see labels/generate_labels.py. The caller supplies it; the server used to generate
+    # its own, which no longer matches what's already printed.
+    pairing_secret: str = Field(..., min_length=1, max_length=64)
     offset: float = 0.0
     gain: float = 1.0
 
@@ -107,9 +111,22 @@ class DeviceWithLatestReading(DeviceResponse):
 
 
 class DeviceCreateResponse(DeviceResponse):
-    """Returned only right after admin provisioning (POST /devices) — the one time the
-    pairing secret needs to be shown, to print it as the device's QR code label."""
+    """Echoes back the pairing_secret the caller supplied, so the UI can confirm it was
+    stored as typed/uploaded - it's no longer server-generated, so there's nothing secret
+    about returning it here that the caller doesn't already have."""
     pairing_secret: str
+
+
+class BulkDeviceImportSkipped(BaseModel):
+    device_id: str
+    reason: str
+
+
+class BulkDeviceImportResult(BaseModel):
+    """Result of POST /devices/bulk-import (admin only) - imports a
+    labels/generate_labels.py-style CSV (columns: device_id,secret)."""
+    created: List[str]
+    skipped: List[BulkDeviceImportSkipped]
 
 
 # Account-less device pairing schemas (Android app; see android/app_plan.md)
