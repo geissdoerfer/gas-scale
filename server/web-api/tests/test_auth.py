@@ -146,3 +146,63 @@ class TestTokenValidation:
         # For now, we'll just verify that the endpoint checks tokens
         response = client.get("/auth/me", headers=auth_headers_admin)
         assert response.status_code == 200
+
+
+@pytest.mark.auth
+class TestChangePassword:
+    """Test self-service password change - any authenticated user on themselves,
+    no admin role required."""
+
+    def test_change_password_success(self, client, auth_headers_admin):
+        response = client.post(
+            "/auth/change-password",
+            json={"current_password": "admin123", "new_password": "newpassword456"},
+            headers=auth_headers_admin,
+        )
+        assert response.status_code == 200
+
+        # Old password no longer works, new one does
+        old_login = client.post("/auth/login", json={"username": "admin", "password": "admin123"})
+        assert old_login.status_code == 401
+
+        new_login = client.post("/auth/login", json={"username": "admin", "password": "newpassword456"})
+        assert new_login.status_code == 200
+
+    def test_change_password_as_regular_user(self, client, auth_headers_user):
+        """Not an admin-only endpoint - a regular user can change their own password."""
+        response = client.post(
+            "/auth/change-password",
+            json={"current_password": "password123", "new_password": "newpassword456"},
+            headers=auth_headers_user,
+        )
+        assert response.status_code == 200
+
+        new_login = client.post("/auth/login", json={"username": "testuser", "password": "newpassword456"})
+        assert new_login.status_code == 200
+
+    def test_change_password_wrong_current_password(self, client, auth_headers_admin):
+        response = client.post(
+            "/auth/change-password",
+            json={"current_password": "wrongpassword", "new_password": "newpassword456"},
+            headers=auth_headers_admin,
+        )
+        assert response.status_code == 401
+
+        # Original password still works - nothing was changed
+        login = client.post("/auth/login", json={"username": "admin", "password": "admin123"})
+        assert login.status_code == 200
+
+    def test_change_password_too_short(self, client, auth_headers_admin):
+        response = client.post(
+            "/auth/change-password",
+            json={"current_password": "admin123", "new_password": "short"},
+            headers=auth_headers_admin,
+        )
+        assert response.status_code == 422
+
+    def test_change_password_no_token(self, client):
+        response = client.post(
+            "/auth/change-password",
+            json={"current_password": "admin123", "new_password": "newpassword456"},
+        )
+        assert response.status_code == 401

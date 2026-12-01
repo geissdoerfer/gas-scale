@@ -20,23 +20,101 @@
 
         <div class="nav-user">
           <span class="user-name">{{ authStore.currentUser?.username }}</span>
+          <button @click="showPasswordModal = true" class="btn btn-secondary btn-sm">Change Password</button>
           <button @click="handleLogout" class="btn btn-secondary btn-sm">Logout</button>
         </div>
+      </div>
+    </div>
+
+    <!-- Change Password Modal -->
+    <div v-if="showPasswordModal" class="modal" @click.self="closePasswordModal">
+      <div class="modal-content">
+        <h3>Change Password</h3>
+
+        <div v-if="passwordError" class="error-banner">{{ passwordError }}</div>
+        <div v-if="passwordSuccess" class="success-banner">Password changed successfully.</div>
+
+        <form @submit.prevent="submitPasswordChange">
+          <div class="form-group">
+            <label class="form-label">Current password</label>
+            <input v-model="passwordForm.current_password" type="password" class="form-input" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">New password</label>
+            <input v-model="passwordForm.new_password" type="password" class="form-input" required minlength="8" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Confirm new password</label>
+            <input v-model="passwordForm.confirm_password" type="password" class="form-input" required minlength="8" />
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" @click="closePasswordModal" class="btn btn-secondary">Cancel</button>
+            <button type="submit" class="btn btn-primary" :disabled="changingPassword">
+              {{ changingPassword ? 'Saving...' : 'Save' }}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   </nav>
 </template>
 
 <script setup>
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { authAPI } from '@/services/api'
 
 const router = useRouter()
 const authStore = useAuthStore()
 
+const showPasswordModal = ref(false)
+const changingPassword = ref(false)
+const passwordError = ref('')
+const passwordSuccess = ref(false)
+const passwordForm = ref({
+  current_password: '',
+  new_password: '',
+  confirm_password: '',
+})
+
 const handleLogout = () => {
   authStore.logout()
   router.push('/login')
+}
+
+const closePasswordModal = () => {
+  showPasswordModal.value = false
+  passwordError.value = ''
+  passwordSuccess.value = false
+  passwordForm.value = { current_password: '', new_password: '', confirm_password: '' }
+}
+
+const submitPasswordChange = async () => {
+  passwordError.value = ''
+  passwordSuccess.value = false
+
+  if (passwordForm.value.new_password !== passwordForm.value.confirm_password) {
+    passwordError.value = 'New passwords do not match'
+    return
+  }
+
+  changingPassword.value = true
+  try {
+    await authAPI.changePassword({
+      current_password: passwordForm.value.current_password,
+      new_password: passwordForm.value.new_password,
+    })
+    passwordSuccess.value = true
+    passwordForm.value = { current_password: '', new_password: '', confirm_password: '' }
+  } catch (err) {
+    passwordError.value = err.response?.data?.detail || 'Failed to change password'
+  } finally {
+    changingPassword.value = false
+  }
 }
 </script>
 
@@ -144,5 +222,57 @@ const handleLogout = () => {
 .btn-sm {
   padding: 6px 12px;
   font-size: 13px;
+}
+
+.modal {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background-color: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.modal-content {
+  background: white;
+  border-radius: 8px;
+  padding: 32px;
+  width: 100%;
+  max-width: 500px;
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.modal-content h3 {
+  margin: 0 0 24px 0;
+  font-size: 24px;
+  color: #1f2937;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+  margin-top: 24px;
+}
+
+.error-banner {
+  background-color: #fee2e2;
+  color: #991b1b;
+  padding: 16px;
+  border-radius: 8px;
+  margin-bottom: 24px;
+}
+
+.success-banner {
+  background-color: #d1fae5;
+  color: #065f46;
+  padding: 16px;
+  border-radius: 8px;
+  margin-bottom: 24px;
 }
 </style>

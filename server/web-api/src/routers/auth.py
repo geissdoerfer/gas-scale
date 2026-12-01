@@ -141,3 +141,25 @@ def get_current_user_info(current_user: models.User = Depends(get_current_user))
     - User information
     """
     return current_user
+
+
+@router.post("/change-password", response_model=schemas.MessageResponse)
+def change_password(
+    request: schemas.PasswordChangeRequest,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Change the current user's own password. Any authenticated user (admin or not) can
+    use this on themselves - it only needs their current password, not admin rights.
+    """
+    if not auth.verify_password(request.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Current password is incorrect"
+        )
+
+    current_user.password_hash = auth.hash_password(request.new_password)
+    db.commit()
+
+    return {"message": "Password changed successfully"}

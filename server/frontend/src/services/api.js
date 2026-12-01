@@ -65,6 +65,7 @@ export const authAPI = {
   login: (credentials) => api.post('/auth/login', credentials),
   refresh: (refreshToken) => api.post('/auth/refresh', { refresh_token: refreshToken }),
   getMe: () => api.get('/auth/me'),
+  changePassword: (data) => api.post('/auth/change-password', data),
 }
 
 // Users API
