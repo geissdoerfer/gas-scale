@@ -80,7 +80,7 @@ Examples:
   # Against a non-default API URL
   %(prog)s --device-id bbc456 --secret AbCdEf1234567890 --admin-username admin --api-url https://api.example.com
 
-  # With a known calibration fit (weight = (raw_value + offset) * gain)
+  # With a known calibration fit (weight in kg = (raw_value + offset) * gain)
   %(prog)s --device-id bbc456 --secret AbCdEf1234567890 --admin-username admin --offset -256620.0 --gain -0.09121
 
 For registering many devices at once from labels/output/device_secrets.csv, use the web
@@ -90,14 +90,13 @@ admin UI's CSV import instead of calling this script in a loop.
 
     parser.add_argument("--device-id", required=True, help="Unique device ID (matches what the firmware publishes to sensors/<device_id>/data)")
     parser.add_argument("--secret", required=True, help="Pairing secret already printed on the device's QR label (e.g. from labels/output/device_secrets.csv)")
-    parser.add_argument("--description", default=None, help="Optional description")
     parser.add_argument(
         "--offset", type=float, default=0.0,
-        help="Calibration offset: weight = (raw_value + offset) * gain (default: 0.0, i.e. not calibrated yet)"
+        help="Calibration offset: weight in kg = (raw_value + offset) * gain (default: 0.0, i.e. not calibrated yet)"
     )
     parser.add_argument(
         "--gain", type=float, default=1.0,
-        help="Calibration gain: weight = (raw_value + offset) * gain (default: 1.0, i.e. not calibrated yet)"
+        help="Calibration gain: weight in kg = (raw_value + offset) * gain (default: 1.0, i.e. not calibrated yet)"
     )
     parser.add_argument("--api-url", default="http://localhost:8000", help="Web API base URL (default: http://localhost:8000)")
     parser.add_argument("--admin-username", required=True, help="Admin username to authenticate with")
@@ -121,7 +120,6 @@ admin UI's CSV import instead of calling this script in a loop.
     device = api_post(args.api_url, "/devices", {
         "device_id": args.device_id,
         "pairing_secret": args.secret,
-        "description": args.description,
         "offset": args.offset,
         "gain": args.gain,
     }, token=token)

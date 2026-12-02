@@ -15,7 +15,7 @@ from src.dependencies import require_admin, get_current_user, get_current_device
 from src import models
 from src import schemas
 from src import auth
-from src.calibration import calculate_weight, reading_to_dict
+from src.calibration import calculate_weight, calibration_from_two_point, reading_to_dict
 from src.cylinder_specs import gas_percentage_remaining, battery_percentage, LOW_BATTERY_VOLTAGE
 
 router = APIRouter(prefix="/devices", tags=["Devices"])
@@ -72,7 +72,6 @@ def create_device(
     new_device = models.Device(
         device_id=device_data.device_id,
         pairing_secret=device_data.pairing_secret,
-        description=device_data.description,
         offset=device_data.offset,
         gain=device_data.gain
     )
@@ -138,6 +137,29 @@ def bulk_import_devices(
     return {"created": created, "skipped": skipped}
 
 
+@router.post("/calibration-preview", response_model=schemas.CalibrationFromReferenceResponse)
+def preview_calibration_from_reference(
+    calibration: schemas.CalibrationFromReferenceRequest,
+    current_user: models.User = Depends(require_admin),
+):
+    """
+    Compute offset/gain from a two-point reading (admin only) without saving them to
+    any device - a convenience for filling in PATCH /{device_id}/calibration's fields
+    instead of computing calibration_from_two_point's formula by hand.
+
+    Declared up here with /bulk-import rather than down by the other /{device_id}/*
+    routes purely for grouping (it isn't tied to one device, unlike those) - no actual
+    routing risk: it's a different HTTP method (POST) and segment count from every
+    GET "/{device_id}" route, so declaration order doesn't matter here. (Unlike
+    /{device_id}/cylinder vs /me/cylinder further down, which really did collide -
+    same method, same segment shape - see the comment there.)
+    """
+    offset, gain = calibration_from_two_point(
+        calibration.zero_reading, calibration.reference_reading, calibration.reference_weight
+    )
+    return {"offset": offset, "gain": gain}
+
+
 @router.get("/{device_id}", response_model=schemas.DeviceWithLatestReading)
 def get_device(
     device_id: str,
@@ -171,19 +193,58 @@ def get_device(
         else:
             status_value = "ok"
 
+    # Same calculation as /devices/me/status - None until cylinder_type is set
+    # (app onboarding, or the admin UI) and there's at least one reading.
+    percentage_remaining = None
+    if latest and device.cylinder_type:
+        weight_kg = calculate_weight(latest.raw_value, device.offset, device.gain)
+        if weight_kg is not None:
+            percentage_remaining = gas_percentage_remaining(weight_kg, device.cylinder_type)
+
     device_dict = {
         "id": device.id,
         "device_id": device.device_id,
-        "description": device.description,
         "offset": device.offset,
         "gain": device.gain,
         "created_at": device.created_at,
         "updated_at": device.updated_at,
         "latest_reading": latest_reading_dict,
-        "status": status_value
+        "status": status_value,
+        "cylinder_type": device.cylinder_type,
+        "percentage_remaining": percentage_remaining,
     }
 
     return device_dict
+
+
+@router.delete("/{device_id}", response_model=schemas.MessageResponse)
+def delete_device(
+    device_id: str,
+    current_user: models.User = Depends(require_admin),
+    db: Session = Depends(get_db)
+):
+    """
+    Delete a device (admin only). User-device assignments cascade at the DB level
+    (devices.user_device_access FK is ON DELETE CASCADE); sensor_readings has no FK to
+    devices (just a device_id string column, so mqtt-ingestor's own existence check
+    still works without one) and so is deleted explicitly here, rather than leaving a
+    device_id's whole reading history behind for nothing to reference it.
+    """
+    device = db.query(models.Device).filter(models.Device.device_id == device_id).first()
+    if not device:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Device not found"
+        )
+
+    db.query(models.SensorReading).filter(
+        models.SensorReading.device_id == device_id
+    ).delete(synchronize_session=False)
+
+    db.delete(device)
+    db.commit()
+
+    return {"message": "Device deleted successfully"}
 
 
 @router.post("/{device_id}/assign", response_model=schemas.MessageResponse)
@@ -271,13 +332,16 @@ def update_device_calibration(
     db: Session = Depends(get_db)
 ):
     """
-    Update device calibration parameters (admin only).
+    Set a device's calibration directly (admin only).
 
-    Calibration formula: weight = (raw_value + offset) * gain
+    Calibration formula: weight in kg = (raw_value + offset) * gain
+
+    To derive offset/gain from a two-point reading instead of computing them by hand,
+    see POST /devices/calibration-preview - its reference_weight must also be in kg.
 
     Args:
         device_id: Device identifier
-        calibration: Calibration parameters (offset and gain)
+        calibration: offset and gain
 
     Returns:
         Updated device information
@@ -289,7 +353,6 @@ def update_device_calibration(
             detail="Device not found"
         )
 
-    # Update calibration values
     device.offset = calibration.offset
     device.gain = calibration.gain
 
@@ -411,3 +474,35 @@ def get_paired_device_status(
     authenticated). This is the endpoint the app polls for its main gauge screen.
     """
     return _build_device_status(current_device, db)
+
+
+# Declared after /me/* above, not before - {device_id} is a wildcard path segment that
+# would otherwise also match "me" and shadow those routes (FastAPI/Starlette match in
+# declaration order; confirmed by test failures in test_pairing.py when this was placed
+# earlier in the file).
+@router.patch("/{device_id}/cylinder", response_model=schemas.MessageResponse)
+def set_device_cylinder_type(
+    device_id: str,
+    update: schemas.CylinderUpdateRequest,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Set which cylinder is attached to a device - any user with access to the device,
+    not admin-only (this is "what's physically attached right now", not an
+    administrative setting). The same field the Android app's pairing flow sets via
+    PATCH /devices/me/cylinder - whichever is used last wins.
+    """
+    device = db.query(models.Device).filter(models.Device.device_id == device_id).first()
+    if not device:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Device not found"
+        )
+
+    check_device_access(device_id, current_user, db)
+
+    device.cylinder_type = update.cylinder_type.value
+    db.commit()
+
+    return {"message": "Cylinder type updated successfully"}

@@ -2,6 +2,7 @@
 Tests for device management endpoints.
 """
 import pytest
+from datetime import datetime
 from src import models
 
 
@@ -83,6 +84,84 @@ class TestGetDevice:
         response = client.get("/devices/99999", headers=auth_headers_admin)
         assert response.status_code == 404
 
+    def test_get_device_includes_cylinder_type_and_percentage(self, client, auth_headers_admin, db_session):
+        """cylinder_type and percentage_remaining should be in the device detail
+        response, computed the same way as /devices/me/status."""
+        device = models.Device(
+            device_id="detail_cylinder_001",
+            pairing_secret="detail-cylinder-secret",
+            cylinder_type="12kg",  # tare=14.0kg, full=26.0kg
+        )
+        db_session.add(device)
+        db_session.commit()
+
+        reading = models.SensorReading(
+            time=datetime.utcnow(),
+            device_id=device.device_id,
+            raw_value=20.0,  # offset=0/gain=1 -> weight_kg=20.0, 50% of the way from tare to full
+        )
+        db_session.add(reading)
+        db_session.commit()
+
+        response = client.get(f"/devices/{device.device_id}", headers=auth_headers_admin)
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["cylinder_type"] == "12kg"
+        assert data["percentage_remaining"] == 50
+
+    def test_get_device_percentage_none_without_cylinder_type(self, client, auth_headers_admin, sample_device, sample_reading):
+        response = client.get(f"/devices/{sample_device.device_id}", headers=auth_headers_admin)
+        data = response.json()
+
+        assert data["cylinder_type"] is None
+        assert data["percentage_remaining"] is None
+
+
+@pytest.mark.devices
+class TestDeleteDevice:
+    """Test the DELETE /devices/{device_id} endpoint."""
+
+    def test_delete_device_as_admin(self, client, auth_headers_admin, sample_device):
+        response = client.delete(f"/devices/{sample_device.device_id}", headers=auth_headers_admin)
+        assert response.status_code == 200
+
+        get_response = client.get(f"/devices/{sample_device.device_id}", headers=auth_headers_admin)
+        assert get_response.status_code == 404
+
+    def test_delete_device_removes_readings(self, client, auth_headers_admin, sample_device, sample_reading, db_session):
+        response = client.delete(f"/devices/{sample_device.device_id}", headers=auth_headers_admin)
+        assert response.status_code == 200
+
+        remaining = db_session.query(models.SensorReading).filter(
+            models.SensorReading.device_id == sample_device.device_id
+        ).count()
+        assert remaining == 0
+
+    def test_delete_device_removes_user_access(
+        self, client, auth_headers_admin, regular_user, sample_device, db_session
+    ):
+        """user_device_access rows cascade at the DB level (ON DELETE CASCADE)."""
+        access = models.UserDeviceAccess(user_id=regular_user.id, device_id=sample_device.id)
+        db_session.add(access)
+        db_session.commit()
+
+        response = client.delete(f"/devices/{sample_device.device_id}", headers=auth_headers_admin)
+        assert response.status_code == 200
+
+        remaining = db_session.query(models.UserDeviceAccess).filter(
+            models.UserDeviceAccess.user_id == regular_user.id
+        ).count()
+        assert remaining == 0
+
+    def test_delete_device_as_regular_user(self, client, auth_headers_user, sample_device):
+        response = client.delete(f"/devices/{sample_device.device_id}", headers=auth_headers_user)
+        assert response.status_code == 403
+
+    def test_delete_nonexistent_device(self, client, auth_headers_admin):
+        response = client.delete("/devices/does-not-exist", headers=auth_headers_admin)
+        assert response.status_code == 404
+
 
 @pytest.mark.devices
 class TestCreateDevice:
@@ -93,7 +172,6 @@ class TestCreateDevice:
         device_data = {
             "device_id": "new_device_001",
             "pairing_secret": "secret-new-device-001",
-            "description": "A new test device"
         }
         response = client.post("/devices", json=device_data, headers=auth_headers_admin)
         assert response.status_code == 201
@@ -140,7 +218,6 @@ class TestCreateDevice:
         device_data = {
             "device_id": "test_device_001",  # Already exists
             "pairing_secret": "secret-duplicate-id",
-            "description": "Duplicate device"
         }
         response = client.post("/devices", json=device_data, headers=auth_headers_admin)
         assert response.status_code == 400
@@ -334,7 +411,9 @@ class TestGetLatestReading:
 
 @pytest.mark.devices
 class TestCalibration:
-    """Test the PATCH /devices/{device_id}/calibration endpoint."""
+    """Test the PATCH /devices/{device_id}/calibration endpoint - sets offset/gain
+    directly. See TestCalibrationPreview for deriving them from a two-point reading
+    instead, without this endpoint's involvement."""
 
     def test_set_calibration(self, client, auth_headers_admin, sample_device):
         response = client.patch(
@@ -375,3 +454,127 @@ class TestCalibration:
             headers=auth_headers_user,
         )
         assert response.status_code == 403
+
+
+@pytest.mark.devices
+class TestCalibrationPreview:
+    """Test POST /devices/calibration-preview - computes offset/gain from a two-point
+    reading (zero_reading, reference_reading, reference_weight) without persisting
+    anything, as a convenience for filling in PATCH /{device_id}/calibration's fields."""
+
+    def test_preview_calibration(self, client, auth_headers_admin, sample_device):
+        response = client.post(
+            "/devices/calibration-preview",
+            json={"zero_reading": 1000, "reference_reading": 3000, "reference_weight": 5.0},
+            headers=auth_headers_admin,
+        )
+        assert response.status_code == 200
+        data = response.json()
+        # offset = -zero_reading; gain = reference_weight / (reference_reading - zero_reading)
+        assert data["offset"] == -1000.0
+        assert data["gain"] == pytest.approx(0.0025)
+
+        # Reapplying the formula must reproduce zero at zero_reading and the reference
+        # weight at reference_reading.
+        assert (1000 + data["offset"]) * data["gain"] == pytest.approx(0.0)
+        assert (3000 + data["offset"]) * data["gain"] == pytest.approx(5.0)
+
+        # Nothing was persisted - it's a pure computation, not tied to any device.
+        device_response = client.get(f"/devices/{sample_device.device_id}", headers=auth_headers_admin)
+        assert device_response.json()["offset"] == 0.0
+        assert device_response.json()["gain"] == 1.0
+
+    def test_preview_calibration_negative_gain(self, client, auth_headers_admin):
+        """A load cell can legitimately need a negative gain to invert its polarity (raw
+        value decreases as weight increases) - this must not be rejected."""
+        response = client.post(
+            "/devices/calibration-preview",
+            json={"zero_reading": 50000, "reference_reading": 40000, "reference_weight": 5.0},
+            headers=auth_headers_admin,
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["offset"] == -50000.0
+        assert data["gain"] == pytest.approx(-0.0005)
+        assert (40000 + data["offset"]) * data["gain"] == pytest.approx(5.0)
+
+    def test_preview_calibration_zero_reference_weight_rejected(self, client, auth_headers_admin):
+        response = client.post(
+            "/devices/calibration-preview",
+            json={"zero_reading": 1000, "reference_reading": 3000, "reference_weight": 0.0},
+            headers=auth_headers_admin,
+        )
+        assert response.status_code == 422
+
+    def test_preview_calibration_identical_readings_rejected(self, client, auth_headers_admin):
+        """reference_reading == zero_reading would divide by zero deriving gain."""
+        response = client.post(
+            "/devices/calibration-preview",
+            json={"zero_reading": 1000, "reference_reading": 1000, "reference_weight": 5.0},
+            headers=auth_headers_admin,
+        )
+        assert response.status_code == 422
+
+    def test_preview_calibration_requires_admin(self, client, auth_headers_user):
+        response = client.post(
+            "/devices/calibration-preview",
+            json={"zero_reading": 1000, "reference_reading": 3000, "reference_weight": 5.0},
+            headers=auth_headers_user,
+        )
+        assert response.status_code == 403
+
+
+@pytest.mark.devices
+class TestSetCylinderType:
+    """Test the PATCH /devices/{device_id}/cylinder endpoint - unlike calibration, this
+    is not admin-only, any user with access to the device can set it."""
+
+    def test_set_cylinder_type_as_admin(self, client, auth_headers_admin, sample_device):
+        response = client.patch(
+            f"/devices/{sample_device.device_id}/cylinder",
+            json={"cylinder_type": "6kg"},
+            headers=auth_headers_admin,
+        )
+        assert response.status_code == 200
+
+        dashboard = client.get("/dashboard", headers=auth_headers_admin).json()
+        device = next(d for d in dashboard["devices"] if d["device_id"] == sample_device.device_id)
+        assert device["cylinder_type"] == "6kg"
+
+    def test_set_cylinder_type_as_user_with_access(
+        self, client, auth_headers_user, regular_user, sample_device, db_session
+    ):
+        access = models.UserDeviceAccess(user_id=regular_user.id, device_id=sample_device.id)
+        db_session.add(access)
+        db_session.commit()
+
+        response = client.patch(
+            f"/devices/{sample_device.device_id}/cylinder",
+            json={"cylinder_type": "12kg"},
+            headers=auth_headers_user,
+        )
+        assert response.status_code == 200
+
+    def test_set_cylinder_type_as_user_without_access(self, client, auth_headers_user, sample_device):
+        response = client.patch(
+            f"/devices/{sample_device.device_id}/cylinder",
+            json={"cylinder_type": "12kg"},
+            headers=auth_headers_user,
+        )
+        assert response.status_code == 403
+
+    def test_set_cylinder_type_invalid_value(self, client, auth_headers_admin, sample_device):
+        response = client.patch(
+            f"/devices/{sample_device.device_id}/cylinder",
+            json={"cylinder_type": "99kg"},
+            headers=auth_headers_admin,
+        )
+        assert response.status_code == 422
+
+    def test_set_cylinder_type_nonexistent_device(self, client, auth_headers_admin):
+        response = client.patch(
+            "/devices/does-not-exist/cylinder",
+            json={"cylinder_type": "6kg"},
+            headers=auth_headers_admin,
+        )
+        assert response.status_code == 404

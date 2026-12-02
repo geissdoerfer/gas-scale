@@ -6,6 +6,7 @@ import com.example.verolic.data.local.PairState
 import com.example.verolic.data.model.ApiResult
 import com.example.verolic.data.model.DeviceStatus
 import com.example.verolic.data.repository.DeviceRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,15 +25,24 @@ class MainViewModel(private val deviceRepository: DeviceRepository) : ViewModel(
     private val _uiState = MutableStateFlow<MainUiState>(MainUiState.Loading)
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
-    init {
-        // Polls while this screen (and therefore this ViewModel) is alive - simple by
-        // design for the MVP, see android/app_plan.md §3.5.
-        viewModelScope.launch {
+    private var pollJob: Job? = null
+
+    /** Polls immediately, then every [POLL_INTERVAL_MILLIS]. Driven by the screen's resume/pause
+     * so that returning from e.g. the cylinder picker shows the recomputed fill level right away
+     * instead of after the next tick - see android/app_plan.md §3.5. */
+    fun startPolling() {
+        pollJob?.cancel()
+        pollJob = viewModelScope.launch {
             while (true) {
                 loadStatus()
                 delay(POLL_INTERVAL_MILLIS)
             }
         }
+    }
+
+    fun stopPolling() {
+        pollJob?.cancel()
+        pollJob = null
     }
 
     fun refresh() {

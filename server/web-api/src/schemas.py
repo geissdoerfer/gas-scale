@@ -1,7 +1,7 @@
 """
 Pydantic schemas for request/response validation.
 """
-from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
+from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator, model_validator
 from typing import Optional, List
 from datetime import datetime
 from enum import Enum
@@ -53,7 +53,6 @@ class UserWithDevices(UserResponse):
 # Device Schemas
 class DeviceBase(BaseModel):
     device_id: str = Field(..., min_length=1, max_length=50)
-    description: Optional[str] = None
 
 
 class DeviceCreate(DeviceBase):
@@ -72,12 +71,6 @@ class DeviceCreate(DeviceBase):
         return v
 
 
-class DeviceUpdate(BaseModel):
-    description: Optional[str] = None
-    offset: Optional[float] = None
-    gain: Optional[float] = None
-
-
 class DeviceCalibration(BaseModel):
     offset: float = Field(..., description="Calibration offset value")
     # Not gt=0: a load cell/HX711 wiring can legitimately produce a negative-going raw
@@ -93,10 +86,42 @@ class DeviceCalibration(BaseModel):
         return v
 
 
+class CalibrationFromReferenceRequest(BaseModel):
+    """
+    Two-point calibration input: a reading with nothing on the device, and a reading
+    with a known reference weight on it. Computes offset/gain
+    (weight = (raw_value + offset) * gain) from these - see
+    calibration.calibration_from_two_point - as a convenience for filling in
+    DeviceCalibration's fields, for anyone who'd rather not compute them by hand.
+    """
+    zero_reading: float = Field(..., description="Raw reading with nothing on the device")
+    reference_reading: float = Field(..., description="Raw reading with reference_weight on the device")
+    reference_weight: float = Field(..., description="Known weight in kg on the device for reference_reading (must be non-zero)")
+
+    @field_validator("reference_weight")
+    @classmethod
+    def reference_weight_must_be_nonzero(cls, v: float) -> float:
+        if v == 0:
+            raise ValueError("reference_weight must not be zero")
+        return v
+
+    @model_validator(mode="after")
+    def readings_must_differ(self) -> "CalibrationFromReferenceRequest":
+        if self.reference_reading == self.zero_reading:
+            raise ValueError("reference_reading must differ from zero_reading")
+        return self
+
+
+class CalibrationFromReferenceResponse(BaseModel):
+    offset: float
+    gain: float
+
+
 class DeviceResponse(DeviceBase):
     id: int
     offset: float
     gain: float
+    cylinder_type: Optional[CylinderType] = None
     created_at: datetime
     updated_at: datetime
 
@@ -106,6 +131,9 @@ class DeviceResponse(DeviceBase):
 class DeviceWithLatestReading(DeviceResponse):
     latest_reading: Optional['SensorReadingResponse'] = None
     status: Optional[str] = "unknown"
+    # Gas remaining, from the same calculation as /devices/me/status - None until
+    # cylinder_type is set (app onboarding or the admin UI) and there's at least one reading.
+    percentage_remaining: Optional[int] = None
 
 
 class DeviceCreateResponse(DeviceResponse):
@@ -158,7 +186,7 @@ class SensorReadingResponse(BaseModel):
     time: datetime
     device_id: str
     raw_value: Optional[float] = None
-    weight: Optional[float] = None  # Calculated: (raw_value + offset) * gain
+    weight: Optional[float] = None  # kg; calculated as (raw_value + offset) * gain
     battery_voltage: Optional[float] = None
     temperature: Optional[float] = None
 

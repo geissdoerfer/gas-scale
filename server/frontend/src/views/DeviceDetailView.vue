@@ -30,10 +30,6 @@
               <span class="info-label">Status:</span>
               <span :class="['device-status', statusClass]">{{ status }}</span>
             </div>
-            <div class="info-item">
-              <span class="info-label">Description:</span>
-              <span class="info-value">{{ device.description || 'N/A' }}</span>
-            </div>
           </div>
         </div>
 
@@ -44,7 +40,7 @@
             <div class="reading-box">
               <div class="reading-label">Weight</div>
               <div class="reading-value">{{ formatValue(device.latest_reading.weight) }}</div>
-              <div class="reading-unit">g</div>
+              <div class="reading-unit">kg</div>
             </div>
             <div class="reading-box">
               <div class="reading-label">Battery Voltage</div>
@@ -79,12 +75,12 @@
 
         <!-- Charts -->
         <div v-if="chartData" class="card">
-          <h3>Weight (g)</h3>
+          <h3>Weight (kg)</h3>
           <LineChart :data="chartData.weight" />
         </div>
 
         <div v-if="chartData" class="card">
-          <h3>Consumption (g/min)</h3>
+          <h3>Consumption (kg/min)</h3>
           <BarChart :data="chartData.consumption" />
         </div>
       </div>
@@ -187,7 +183,7 @@ const chartData = computed(() => {
     weight: {
       labels,
       datasets: [{
-        label: 'Weight (g)',
+        label: 'Weight (kg)',
         data: readings.value.map(r => r.weight),
         borderColor: 'rgb(37, 99, 235)',
         backgroundColor: 'rgba(37, 99, 235, 0.1)',
@@ -197,7 +193,7 @@ const chartData = computed(() => {
     consumption: {
       labels: consumptionLabels,
       datasets: [{
-        label: 'Consumption (g/min)',
+        label: 'Consumption (kg/min)',
         data: consumptionData,
         borderColor: 'rgb(37, 99, 235)',
         backgroundColor: 'rgba(37, 99, 235, 0.6)',

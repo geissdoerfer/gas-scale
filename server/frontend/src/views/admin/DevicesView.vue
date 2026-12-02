@@ -25,7 +25,7 @@
           <thead>
             <tr>
               <th>Device ID</th>
-              <th>Description</th>
+              <th>Cylinder</th>
               <th>Offset</th>
               <th>Gain</th>
               <th>Status</th>
@@ -35,7 +35,7 @@
           <tbody>
             <tr v-for="device in devices" :key="device.id">
               <td>{{ device.device_id }}</td>
-              <td>{{ device.description || 'N/A' }}</td>
+              <td>{{ device.cylinder_type || 'N/A' }}</td>
               <td>{{ device.offset }}</td>
               <td>{{ device.gain }}</td>
               <td>
@@ -43,7 +43,7 @@
               </td>
               <td>
                 <button @click="assignDevice(device)" class="btn-icon" title="Assign to user">👤</button>
-                <button @click="editDevice(device)" class="btn-icon" title="Edit">✏️</button>
+                <button @click="setCylinderType(device)" class="btn-icon" title="Set cylinder type">⛽</button>
                 <button @click="calibrateDevice(device)" class="btn-icon" title="Calibration">🎚️</button>
                 <button @click="deleteDevice(device)" class="btn-icon" title="Delete">🗑️</button>
               </td>
@@ -53,40 +53,33 @@
       </div>
     </div>
 
-    <!-- Create/Edit Device Modal -->
-    <div v-if="showCreateModal || editingDevice" class="modal" @click.self="closeModal">
+    <!-- Create Device Modal -->
+    <div v-if="showCreateModal" class="modal" @click.self="closeModal">
       <div class="modal-content">
-        <h3>{{ editingDevice ? 'Edit Device' : 'Create Device' }}</h3>
+        <h3>Create Device</h3>
 
         <form @submit.prevent="submitDevice">
           <div class="form-group">
             <label class="form-label">Device ID</label>
-            <input v-model="deviceForm.device_id" type="text" class="form-input" required :disabled="!!editingDevice" />
+            <input v-model="deviceForm.device_id" type="text" class="form-input" required />
           </div>
 
-          <div v-if="!editingDevice" class="form-group">
+          <div class="form-group">
             <label class="form-label">Pairing secret</label>
             <input v-model="deviceForm.pairing_secret" type="text" class="form-input" required />
           </div>
 
-          <div class="form-group">
-            <label class="form-label">Description</label>
-            <textarea v-model="deviceForm.description" class="form-input" rows="3"></textarea>
-          </div>
-
-          <div v-if="!editingDevice">
-            <div class="form-row">
-              <div class="form-group">
-                <label class="form-label">Calibration offset</label>
-                <input v-model.number="deviceForm.offset" type="number" step="any" class="form-input" />
-              </div>
-              <div class="form-group">
-                <label class="form-label">Calibration gain</label>
-                <input v-model.number="deviceForm.gain" type="number" step="any" class="form-input" />
-              </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Calibration offset</label>
+              <input v-model.number="deviceForm.offset" type="number" step="any" class="form-input" />
             </div>
-            <p class="field-hint">weight = (raw_value + offset) × gain. Leave at 0 / 1 if not calibrated yet — use the calibration action to set it later.</p>
+            <div class="form-group">
+              <label class="form-label">Calibration gain</label>
+              <input v-model.number="deviceForm.gain" type="number" step="any" class="form-input" />
+            </div>
           </div>
+          <p class="field-hint">weight = (raw_value + offset) × gain. Leave at 0 / 1 if not calibrated yet — use the calibration action to set it later.</p>
 
           <div class="modal-actions">
             <button type="button" @click="closeModal" class="btn btn-secondary">Cancel</button>
@@ -102,7 +95,7 @@
     <div v-if="calibratingDevice" class="modal" @click.self="closeCalibrationModal">
       <div class="modal-content">
         <h3>Calibrate: {{ calibratingDevice.device_id }}</h3>
-        <p class="field-hint">weight = (raw_value + offset) × gain</p>
+        <p class="field-hint">weight (kg) = (raw_value + offset) × gain</p>
 
         <form @submit.prevent="submitCalibration">
           <div class="form-row">
@@ -116,10 +109,74 @@
             </div>
           </div>
 
+          <button type="button" @click="showReferencePanel = true" class="btn-link">
+            Calculate from reference readings...
+          </button>
+
           <div class="modal-actions">
             <button type="button" @click="closeCalibrationModal" class="btn btn-secondary">Cancel</button>
             <button type="submit" class="btn btn-primary" :disabled="calibrating">
               {{ calibrating ? 'Saving...' : 'Save' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Calculate Offset/Gain from Reference Readings Panel -->
+    <div v-if="showReferencePanel" class="modal" @click.self="closeReferencePanel">
+      <div class="modal-content">
+        <h3>Calculate from reference readings</h3>
+        <p class="field-hint">
+          Take a reading with nothing on the device, then a reading with a known
+          reference weight on it. Offset and gain are derived from these and filled
+          into the calibration form - nothing is saved here.
+        </p>
+
+        <div v-if="referenceError" class="error-banner">{{ referenceError }}</div>
+
+        <form @submit.prevent="submitReferenceCalculation">
+          <div class="form-group">
+            <label class="form-label">Zero reading</label>
+            <input v-model.number="referenceForm.zero_reading" type="number" step="any" class="form-input" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Reference reading</label>
+            <input v-model.number="referenceForm.reference_reading" type="number" step="any" class="form-input" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Reference weight (kg)</label>
+            <input v-model.number="referenceForm.reference_weight" type="number" step="any" class="form-input" required />
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" @click="closeReferencePanel" class="btn btn-secondary">Cancel</button>
+            <button type="submit" class="btn btn-primary" :disabled="calculatingReference">
+              {{ calculatingReference ? 'Calculating...' : 'Calculate' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Cylinder Type Modal -->
+    <div v-if="settingCylinderDevice" class="modal" @click.self="closeCylinderModal">
+      <div class="modal-content">
+        <h3>Set Cylinder Type: {{ settingCylinderDevice.device_id }}</h3>
+
+        <form @submit.prevent="submitCylinderType">
+          <div class="form-group">
+            <label class="form-label">Cylinder type</label>
+            <select v-model="cylinderForm.cylinder_type" class="form-input" required>
+              <option value="" disabled>Select cylinder...</option>
+              <option v-for="type in cylinderTypes" :key="type" :value="type">{{ type }}</option>
+            </select>
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" @click="closeCylinderModal" class="btn btn-secondary">Cancel</button>
+            <button type="submit" class="btn btn-primary" :disabled="settingCylinder">
+              {{ settingCylinder ? 'Saving...' : 'Save' }}
             </button>
           </div>
         </form>
@@ -199,20 +256,25 @@ const users = ref([])
 const loading = ref(false)
 const error = ref('')
 const showCreateModal = ref(false)
-const editingDevice = ref(null)
 const assigningDevice = ref(null)
 const calibratingDevice = ref(null)
+const settingCylinderDevice = ref(null)
+const showReferencePanel = ref(false)
 const submitting = ref(false)
 const calibrating = ref(false)
+const settingCylinder = ref(false)
+const calculatingReference = ref(false)
+const referenceError = ref('')
 const showImportModal = ref(false)
 const importFile = ref(null)
 const importing = ref(false)
 const importResult = ref(null)
 
+const cylinderTypes = ['3kg', '6kg', '12kg', '45kg']
+
 const deviceForm = ref({
   device_id: '',
   pairing_secret: '',
-  description: '',
   offset: 0,
   gain: 1,
 })
@@ -220,6 +282,16 @@ const deviceForm = ref({
 const calibrationForm = ref({
   offset: 0,
   gain: 1,
+})
+
+const referenceForm = ref({
+  zero_reading: 0,
+  reference_reading: 0,
+  reference_weight: 0,
+})
+
+const cylinderForm = ref({
+  cylinder_type: '',
 })
 
 const fetchDevices = async () => {
@@ -260,14 +332,6 @@ const getStatus = (device) => {
 const getStatusClass = (device) => {
   const status = getStatus(device)
   return `status-${status.toLowerCase()}`
-}
-
-const editDevice = (device) => {
-  editingDevice.value = device
-  deviceForm.value = {
-    device_id: device.device_id,
-    description: device.description,
-  }
 }
 
 const deleteDevice = async (device) => {
@@ -318,6 +382,64 @@ const submitCalibration = async () => {
   }
 }
 
+const closeReferencePanel = () => {
+  showReferencePanel.value = false
+  referenceError.value = ''
+  referenceForm.value = { zero_reading: 0, reference_reading: 0, reference_weight: 0 }
+}
+
+const submitReferenceCalculation = async () => {
+  if (referenceForm.value.reference_weight === 0) {
+    referenceError.value = 'Reference weight must not be zero'
+    return
+  }
+  if (referenceForm.value.reference_reading === referenceForm.value.zero_reading) {
+    referenceError.value = 'Reference reading must differ from zero reading'
+    return
+  }
+
+  calculatingReference.value = true
+  referenceError.value = ''
+
+  try {
+    const response = await devicesAPI.previewCalibration({
+      zero_reading: referenceForm.value.zero_reading,
+      reference_reading: referenceForm.value.reference_reading,
+      reference_weight: referenceForm.value.reference_weight,
+    })
+    calibrationForm.value = { offset: response.data.offset, gain: response.data.gain }
+    closeReferencePanel()
+  } catch (err) {
+    referenceError.value = err.response?.data?.detail || 'Failed to calculate calibration'
+  } finally {
+    calculatingReference.value = false
+  }
+}
+
+const setCylinderType = (device) => {
+  settingCylinderDevice.value = device
+  cylinderForm.value = { cylinder_type: device.cylinder_type || '' }
+}
+
+const closeCylinderModal = () => {
+  settingCylinderDevice.value = null
+}
+
+const submitCylinderType = async () => {
+  settingCylinder.value = true
+  error.value = ''
+
+  try {
+    await devicesAPI.setCylinderType(settingCylinderDevice.value.device_id, cylinderForm.value.cylinder_type)
+    closeCylinderModal()
+    await fetchDevices()
+  } catch (err) {
+    error.value = err.response?.data?.detail || 'Failed to set cylinder type'
+  } finally {
+    settingCylinder.value = false
+  }
+}
+
 const assignToUser = async (userId) => {
   try {
     await devicesAPI.assign(assigningDevice.value.device_id, userId)
@@ -329,7 +451,7 @@ const assignToUser = async (userId) => {
 }
 
 const submitDevice = async () => {
-  if (!editingDevice.value && deviceForm.value.gain === 0) {
+  if (deviceForm.value.gain === 0) {
     error.value = 'Gain must not be zero'
     return
   }
@@ -338,14 +460,7 @@ const submitDevice = async () => {
   error.value = ''
 
   try {
-    if (editingDevice.value) {
-      await devicesAPI.update(editingDevice.value.device_id, {
-        description: deviceForm.value.description,
-      })
-    } else {
-      await devicesAPI.create(deviceForm.value)
-    }
-
+    await devicesAPI.create(deviceForm.value)
     closeModal()
     await fetchDevices()
   } catch (err) {
@@ -357,11 +472,9 @@ const submitDevice = async () => {
 
 const closeModal = () => {
   showCreateModal.value = false
-  editingDevice.value = null
   deviceForm.value = {
     device_id: '',
     pairing_secret: '',
-    description: '',
     offset: 0,
     gain: 1,
   }
@@ -586,11 +699,6 @@ onMounted(() => {
   color: #6b7280;
 }
 
-textarea.form-input {
-  resize: vertical;
-  font-family: inherit;
-}
-
 .form-row {
   display: flex;
   gap: 12px;
@@ -606,4 +714,19 @@ textarea.form-input {
   margin: -8px 0 16px 0;
 }
 
+.btn-link {
+  background: none;
+  border: none;
+  color: #2563eb;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 0;
+  margin: -8px 0 16px 0;
+  display: block;
+  text-decoration: underline;
+}
+
+.btn-link:hover {
+  color: #1d4ed8;
+}
 </style>

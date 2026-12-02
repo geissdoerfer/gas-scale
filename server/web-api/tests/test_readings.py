@@ -178,6 +178,42 @@ class TestDashboard:
         response = client.get("/dashboard")
         assert response.status_code == 401
 
+    def test_dashboard_includes_cylinder_type_and_percentage(self, client, auth_headers_admin, db_session):
+        """cylinder_type and percentage_remaining should be in the dashboard listing,
+        computed the same way as /devices/me/status."""
+        device = models.Device(
+            device_id="cylinder_device_001",
+            pairing_secret="dashboard-cylinder-secret",
+            cylinder_type="12kg",  # tare=14.0kg, full=26.0kg
+        )
+        db_session.add(device)
+        db_session.commit()
+
+        reading = models.SensorReading(
+            time=datetime.utcnow(),
+            device_id=device.device_id,
+            raw_value=20.0,  # offset=0/gain=1 -> weight_kg=20.0, i.e. 50% of the way from tare to full
+            battery_voltage=12.6,
+        )
+        db_session.add(reading)
+        db_session.commit()
+
+        response = client.get("/dashboard", headers=auth_headers_admin)
+        assert response.status_code == 200
+        data = next(d for d in response.json()["devices"] if d["device_id"] == "cylinder_device_001")
+
+        assert data["cylinder_type"] == "12kg"
+        assert data["percentage_remaining"] == 50
+
+    def test_dashboard_percentage_none_without_cylinder_type(self, client, auth_headers_admin, sample_device, sample_reading):
+        """A device that hasn't completed onboarding (no cylinder_type set) has no
+        percentage_remaining, not a bogus computed value."""
+        response = client.get("/dashboard", headers=auth_headers_admin)
+        data = next(d for d in response.json()["devices"] if d["device_id"] == sample_device.device_id)
+
+        assert data["cylinder_type"] is None
+        assert data["percentage_remaining"] is None
+
 
 @pytest.mark.integration
 class TestCompleteFlow:
@@ -214,7 +250,6 @@ class TestCompleteFlow:
             json={
                 "device_id": "device_002",
                 "pairing_secret": "secret-device-002",
-                "description": "Another test device"
             },
             headers=headers
         )

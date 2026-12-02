@@ -30,8 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.verolic.data.model.CylinderType
 import com.example.verolic.data.model.DeviceHealth
 import com.example.verolic.di.LocalDeviceRepository
 import com.example.verolic.di.viewModelFactory
@@ -55,10 +57,15 @@ fun MainScreen(
         if (uiState is MainUiState.Unpaired) onUnpaired()
     }
 
+    LifecycleResumeEffect(viewModel) {
+        viewModel.startPolling()
+        onPauseOrDispose { viewModel.stopPolling() }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Gas bottle") },
+                title = { Text("Verolic") },
                 actions = {
                     Box {
                         TextButton(onClick = { menuExpanded = true }) { Text("Menu") }
@@ -137,16 +144,21 @@ private fun MainContent(state: MainUiState.Loaded, onChangeCylinderType: () -> U
 
             DeviceHealth.NO_DATA -> {
                 GasGauge(percentage = null, modifier = Modifier.size(220.dp))
+                CylinderTypeLabel(status.cylinderType)
                 Spacer(Modifier.height(16.dp))
                 Text("Waiting for the first reading from your device...", textAlign = TextAlign.Center)
             }
 
             else -> {
                 GasGauge(percentage = status.percentageRemaining, modifier = Modifier.size(220.dp))
+                CylinderTypeLabel(status.cylinderType)
                 Spacer(Modifier.height(24.dp))
                 BatteryIndicator(percentage = status.batteryPercentage)
-                Spacer(Modifier.height(12.dp))
-                StatusBadge(health = status.health)
+                // Only worth a badge when something needs attention - "OK" is just noise.
+                if (status.health != DeviceHealth.OK) {
+                    Spacer(Modifier.height(12.dp))
+                    StatusBadge(health = status.health)
+                }
             }
         }
 
@@ -155,4 +167,15 @@ private fun MainContent(state: MainUiState.Loaded, onChangeCylinderType: () -> U
             LinearProgressIndicator(modifier = Modifier.width(120.dp))
         }
     }
+}
+
+@Composable
+private fun CylinderTypeLabel(type: CylinderType?) {
+    if (type == null) return
+    Spacer(Modifier.height(12.dp))
+    Text(
+        "${type.label} cylinder",
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }

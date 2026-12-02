@@ -31,7 +31,6 @@ class Device(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     device_id = Column(String(50), unique=True, nullable=False, index=True)
-    description = Column(String)
     offset = Column(Float, default=0.0, nullable=False, server_default="0.0")
     gain = Column(Float, default=1.0, nullable=False, server_default="1.0")
     # Printed as a QR code on the device label; used by the Android app to self-pair

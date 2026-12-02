@@ -6,6 +6,7 @@ The tare/full weights below are PLACEHOLDER estimates for common LPG cylinder si
 have NOT been verified against real hardware or a specific manufacturer's cylinders.
 Confirm real values before trusting percentage_remaining in production.
 """
+
 from typing import NamedTuple, Optional
 
 
@@ -24,14 +25,16 @@ CYLINDER_SPECS: dict[str, CylinderSpec] = {
 
 # Placeholder linear voltage -> charge mapping; replace with a real discharge curve for
 # the device's battery chemistry once available.
-BATTERY_VOLTAGE_EMPTY = 10.5
-BATTERY_VOLTAGE_FULL = 12.6
+BATTERY_VOLTAGE_EMPTY = 3.2
+BATTERY_VOLTAGE_FULL = 4.2
 
 # Below this, a device's status is reported as "low_battery" (devices.py, readings.py).
-LOW_BATTERY_VOLTAGE = 11.5
+LOW_BATTERY_VOLTAGE = 3.4
 
 
-def gas_percentage_remaining(weight_kg: float, cylinder_type: Optional[str]) -> Optional[int]:
+def gas_percentage_remaining(
+    weight_kg: float, cylinder_type: Optional[str]
+) -> Optional[int]:
     """Percentage of usable gas remaining, clamped to [0, 100]. None if type is unknown."""
     spec = CYLINDER_SPECS.get(cylinder_type) if cylinder_type else None
     if spec is None:

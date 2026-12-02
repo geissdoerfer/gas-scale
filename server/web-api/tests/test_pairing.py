@@ -133,7 +133,7 @@ class TestDeviceStatus:
             time=datetime.utcnow(),
             device_id=sample_device.device_id,
             raw_value=20.0,
-            battery_voltage=10.0,
+            battery_voltage=3.0,  # below cylinder_specs.LOW_BATTERY_VOLTAGE (3.4)
             temperature=23.0,
         )
         db_session.add(reading)

@@ -8,7 +8,7 @@
     <div v-if="device.latest_reading" class="device-readings">
       <div class="reading-item">
         <span class="reading-label">Weight:</span>
-        <span class="reading-value">{{ formatValue(device.latest_reading.weight) }} g</span>
+        <span class="reading-value">{{ formatValue(device.latest_reading.weight) }} kg</span>
       </div>
       <div class="reading-item">
         <span class="reading-label">Battery:</span>

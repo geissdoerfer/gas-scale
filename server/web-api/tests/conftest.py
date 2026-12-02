@@ -116,8 +116,7 @@ def auth_headers_user(user_token):
 def sample_device(db_session):
     """Create a sample device for testing."""
     device = models.Device(
-        device_id="test_device_001",
-        description="A test device"
+        device_id="test_device_001"
     )
     db_session.add(device)
     db_session.commit()

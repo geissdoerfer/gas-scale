@@ -40,8 +40,12 @@
               <span :class="['device-status', statusClass]">{{ status }}</span>
             </div>
             <div class="info-item">
-              <span class="info-label">Description:</span>
-              <span class="info-value">{{ device.description || 'N/A' }}</span>
+              <span class="info-label">Cylinder Type:</span>
+              <span class="info-value">{{ device.cylinder_type || 'Not set' }}</span>
+            </div>
+            <div v-if="device.percentage_remaining != null" class="info-item">
+              <span class="info-label">Fill Level:</span>
+              <span class="info-value">{{ device.percentage_remaining }}%</span>
             </div>
             <div class="info-item">
               <span class="info-label">Calibration Offset:</span>
@@ -69,7 +73,7 @@
             <div class="reading-box" :class="{ 'reading-updated': recentlyUpdated.weight }">
               <div class="reading-label">Weight</div>
               <div class="reading-value">{{ formatValue(device.latest_reading.weight) }}</div>
-              <div class="reading-unit">g</div>
+              <div class="reading-unit">kg</div>
               <div class="reading-raw" v-if="device.latest_reading.raw_value !== undefined">
                 Raw: {{ formatValue(device.latest_reading.raw_value) }}
               </div>
@@ -139,8 +143,8 @@
             <InteractiveChart
               :data="chartData.weight"
               title="Weight"
-              yAxisLabel="Weight (g)"
-              unit="g"
+              yAxisLabel="Weight (kg)"
+              unit="kg"
             />
           </div>
 
@@ -148,8 +152,8 @@
             <BarChart
               :data="chartData.consumption"
               title="Consumption"
-              yAxisLabel="Consumption (g/min)"
-              unit="g/min"
+              yAxisLabel="Consumption (kg/min)"
+              unit="kg/min"
             />
           </div>
         </template>
@@ -169,15 +173,15 @@
           <div class="stats-grid">
             <div class="stat-box">
               <div class="stat-label">Avg Weight</div>
-              <div class="stat-value">{{ calculateAvg('weight') }} g</div>
+              <div class="stat-value">{{ calculateAvg('weight') }} kg</div>
             </div>
             <div class="stat-box">
               <div class="stat-label">Min Weight</div>
-              <div class="stat-value">{{ calculateMin('weight') }} g</div>
+              <div class="stat-value">{{ calculateMin('weight') }} kg</div>
             </div>
             <div class="stat-box">
               <div class="stat-label">Max Weight</div>
-              <div class="stat-value">{{ calculateMax('weight') }} g</div>
+              <div class="stat-value">{{ calculateMax('weight') }} kg</div>
             </div>
             <div class="stat-box">
               <div class="stat-label">Data Points</div>
@@ -302,7 +306,7 @@ const chartData = computed(() => {
     weight: {
       labels,
       datasets: [{
-        label: 'Weight (g)',
+        label: 'Weight (kg)',
         data: readings.value.map(r => r.weight),
         borderColor: 'rgb(37, 99, 235)',
         backgroundColor: 'rgba(37, 99, 235, 0.1)',
@@ -312,7 +316,7 @@ const chartData = computed(() => {
     consumption: {
       labels: consumptionLabels,
       datasets: [{
-        label: 'Consumption (g/min)',
+        label: 'Consumption (kg/min)',
         data: consumptionData,
         borderColor: 'rgb(37, 99, 235)',
         backgroundColor: 'rgba(37, 99, 235, 0.6)',
