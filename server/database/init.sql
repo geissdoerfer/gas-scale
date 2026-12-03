@@ -32,6 +32,9 @@ CREATE TABLE devices (
     -- explicitly; see database/migrations/002_*.sql.
     pairing_secret VARCHAR(64) DEFAULT md5(random()::text || clock_timestamp()::text) NOT NULL,
     cylinder_type VARCHAR(10),
+    -- Stable, hysteresis-gated percentage shown to users - see
+    -- fill_level.update_displayed_percentage. State, not a cache.
+    displayed_fill_percentage INTEGER,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );

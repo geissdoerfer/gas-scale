@@ -2,22 +2,23 @@
 """
 MQTT Test Data Publisher
 
-Publishes random sensor data to MQTT broker for testing purposes.
-Simulates the firmware (firmware/Core/Src/send_task.c), which publishes
-{"val": <raw HX711 reading>, "temp": <float>, "bat": <battery voltage>,
-"cnt": <radio init count>, "age_ms": <ms since this sample was taken>}.
+Simulates the firmware (firmware/Core/Src/send_task.c): wakes up every --period-minutes
+(default 10), publishes one buffered datapoint per minute within that period - the
+oldest first, the newest with age_ms close to 0 - then goes back to sleep, same as a
+real device connecting periodically and flushing its buffer. val/bat drift slowly
+(simulating gas consumption and battery discharge) with a bit of per-sample noise on
+top, instead of being independently random each time.
 
 Usage:
-    python test_mqtt_publisher.py --device-id sensor_001 --rate 1.0
-    python test_mqtt_publisher.py --device-id device_123 --rate 0.5 --duration 60
+    python test_mqtt_publisher.py --device-id sensor_001
+    python test_mqtt_publisher.py --device-id sensor_001 --period-minutes 5 --duration-minutes 60
 """
 
 import argparse
 import json
 import random
-import time
 import sys
-from datetime import datetime, timezone
+import time
 
 try:
     import paho.mqtt.client as mqtt
@@ -25,101 +26,90 @@ except ImportError:
     print("Error: paho-mqtt not installed. Install with: pip install paho-mqtt")
     sys.exit(1)
 
+# Simulated drift per minute, plus per-sample noise on top. Arbitrary test-scale units
+# for val (not tied to any device's real calibration) - the point is the direction
+# (steadily down, like consumption) and the noise, not the absolute scale.
+VAL_DRAIN_PER_MINUTE = 0.5
+VAL_NOISE = 0.15
+BATTERY_DRAIN_PER_MINUTE = 0.0005  # volts/minute - slow, like a real Li-ion cell
+BATTERY_NOISE = 0.005
+TEMP_BASELINE = 20.0
+TEMP_NOISE = 0.3
 
-class SensorDataGenerator:
-    """Generates realistic sensor data with some variation"""
 
-    def __init__(self, base_val=14.0, base_voltage=3.7, base_temp=23.0, max_age_ms=0):
-        self.base_val = base_val
-        self.base_voltage = base_voltage
-        self.base_temp = base_temp
-        self.val_trend = 0.0
-        self.voltage_trend = 0.0
-        self.temp_trend = 0.0
-        self.cnt = random.randint(0, 100)
-        # Real devices buffer samples and send several per connection, each
-        # stamped with how long ago it was actually taken (see
-        # firmware/Core/Src/send_task.c) - max_age_ms > 0 simulates that,
-        # for exercising mqtt-ingestor's per-datapoint timestamp correction.
-        self.max_age_ms = max_age_ms
+class SensorState:
+    """Tracks a slowly-draining val and battery voltage between samples."""
 
-    def generate(self):
-        """Generate a reading with realistic variations"""
-        # Add random walk to trends
-        self.val_trend += random.uniform(-1.1, 1.1)
-        self.val_trend = max(0.0, min(12.0, self.val_trend))  # Limit trend
+    def __init__(self, start_val, start_battery):
+        self.val = start_val
+        self.battery = start_battery
 
-        self.voltage_trend += random.uniform(-0.02, 0.02)
-        self.voltage_trend = max(-0, min(0.5, self.voltage_trend))
+    def sample(self):
+        """Advance by one simulated minute and return one val/bat/temp reading."""
+        self.val -= VAL_DRAIN_PER_MINUTE
+        self.val += random.uniform(-VAL_NOISE, VAL_NOISE)
 
-        self.temp_trend += random.uniform(-0.1, 0.1)
-        self.temp_trend = max(-2.0, min(2.0, self.temp_trend))
+        self.battery -= BATTERY_DRAIN_PER_MINUTE
+        self.battery += random.uniform(-BATTERY_NOISE, BATTERY_NOISE)
+        self.battery = max(3.0, self.battery)
 
-        # Generate values with noise
-        val = self.base_val + self.val_trend + random.uniform(-0.5, 0.5)
-        voltage = self.base_voltage + self.voltage_trend + random.uniform(-0.1, 0.1)
-        temp = self.base_temp + self.temp_trend + random.uniform(-0.5, 0.5)
-
-        # Ensure realistic bounds
-        val = max(0.0, min(100.0, val))  # raw HX711 reading (arbitrary test scale)
-        voltage = max(3.0, min(4.3, voltage))
-        temp = max(-10.0, min(50.0, temp))
-
-        self.cnt += 1
+        temp = TEMP_BASELINE + random.uniform(-TEMP_NOISE, TEMP_NOISE)
 
         return {
-            "val": round(val, 3),
-            "temp": round(temp, 3),
-            "bat": round(voltage, 3),
-            "cnt": self.cnt,
-            "age_ms": random.randint(0, self.max_age_ms) if self.max_age_ms else 0,
+            "val": round(self.val, 2),
+            "bat": round(self.battery, 3),
+            "temp": round(temp, 2),
         }
 
 
 def on_connect(client, userdata, flags, rc, properties=None):
-    """Callback for when client connects to broker"""
     if rc == 0:
-        print(f"✓ Connected to MQTT broker")
+        print("✓ Connected to MQTT broker")
     else:
         print(f"✗ Connection failed with code {rc}")
 
 
 def on_publish(client, userdata, mid, reason_codes=None, properties=None):
-    """Callback for when message is published"""
     userdata["publish_count"] += 1
 
 
-def publish_data(
+def publish_batch(client, topic, state, period_minutes, cnt, qos=1):
+    """
+    Publish one buffered datapoint per minute within the period - oldest first - each
+    stamped with age_ms for how long ago it was actually taken. A little jitter is added
+    so samples don't land on suspiciously exact minute boundaries.
+    """
+    published = 0
+
+    for minutes_ago in range(period_minutes - 1, -1, -1):
+        data = state.sample()
+        data["cnt"] = cnt
+        data["age_ms"] = max(0, minutes_ago * 60_000 + random.randint(-2000, 2000))
+
+        result = client.publish(topic, json.dumps(data), qos=qos)
+        if result.rc == mqtt.MQTT_ERR_SUCCESS:
+            published += 1
+            print(
+                f"  val={data['val']:8.2f}  bat={data['bat']:.3f}V  "
+                f"temp={data['temp']:5.2f}°C  age_ms={data['age_ms']:>7d}"
+            )
+        else:
+            print(f"  ✗ Publish failed: {result.rc}")
+
+    return published
+
+
+def run(
     device_id,
-    rate,
-    duration,
+    period_minutes,
+    duration_minutes,
     broker,
     port,
     topic_prefix,
-    mode,
     username=None,
     password=None,
     tls=False,
-    max_age_ms=0,
 ):
-    """
-    Publish sensor data at specified rate
-
-    Args:
-        device_id: Device identifier
-        rate: Messages per second
-        duration: Duration in seconds (None for infinite)
-        broker: MQTT broker hostname
-        port: MQTT broker port
-        topic_prefix: Topic prefix (device_id will be appended)
-        mode: Data generation mode (realistic, random, or stable)
-        username: MQTT username (optional)
-        password: MQTT password (optional)
-        tls: Connect using TLS (required by brokers like HiveMQ Cloud, typically on port 8883)
-        max_age_ms: Simulate buffered samples by giving each message a random
-            age_ms in [0, max_age_ms] instead of always 0 (immediate send)
-    """
-    # Create client with callback data
     userdata = {"publish_count": 0}
     client = mqtt.Client(
         callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
@@ -136,7 +126,6 @@ def publish_data(
     client.on_connect = on_connect
     client.on_publish = on_publish
 
-    # Connect to broker
     print(f"Connecting to MQTT broker at {broker}:{port}...")
     try:
         client.connect(broker, port, 60)
@@ -144,119 +133,67 @@ def publish_data(
         print(f"✗ Failed to connect: {e}")
         return
 
-    # Start network loop in background
     client.loop_start()
-
-    # Wait for connection
     time.sleep(1)
 
-    # Generate topic
     topic = f"{topic_prefix}/{device_id}/data"
-
-    # Create data generator
-    if mode == "realistic":
-        generator = SensorDataGenerator(max_age_ms=max_age_ms)
-    elif mode == "random":
-        generator = SensorDataGenerator(
-            base_val=random.uniform(500, 3000),
-            base_voltage=random.uniform(11.5, 13.0),
-            base_temp=random.uniform(15, 30),
-            max_age_ms=max_age_ms,
-        )
-    else:  # stable
-        generator = SensorDataGenerator(max_age_ms=max_age_ms)
-        # Override generate to return stable values
-        generator.generate = lambda: {
-            "val": 1500,
-            "temp": 23.0,
-            "bat": 12.6,
-            "cnt": generator.cnt,
-            "age_ms": random.randint(0, max_age_ms) if max_age_ms else 0,
-        }
+    state = SensorState(start_val=0.0, start_battery=4.1)
 
     print(f"\nPublishing to topic: {topic}")
-    print(f"Rate: {rate} msg/sec")
-    print(f"Duration: {'infinite' if duration is None else f'{duration} seconds'}")
-    print(f"Mode: {mode}")
+    print(f"Period: every {period_minutes} minute(s), {period_minutes} datapoint(s) per connection")
+    print(f"Duration: {'infinite' if duration_minutes is None else f'{duration_minutes} minutes'}")
     print("\nPress Ctrl+C to stop\n")
     print("-" * 60)
 
-    interval = 1.0 / rate
+    cnt = random.randint(0, 100)
     start_time = time.time()
-    message_count = 0
+    cycle = 0
 
     try:
         while True:
-            # Check duration
-            if duration is not None and (time.time() - start_time) >= duration:
+            if duration_minutes is not None and (time.time() - start_time) >= duration_minutes * 60:
                 break
 
-            # Generate data
-            data = generator.generate()
+            cycle += 1
+            cnt += 1
+            print(f"[cycle {cycle}, cnt={cnt}] sending {period_minutes} buffered datapoint(s):")
+            published = publish_batch(client, topic, state, period_minutes, cnt)
+            print(f"  -> {published}/{period_minutes} published\n")
 
-            # Publish
-            payload = json.dumps(data)
-            result = client.publish(topic, payload, qos=1)
-
-            if result.rc == mqtt.MQTT_ERR_SUCCESS:
-                message_count += 1
-                print(
-                    f"[{message_count:4d}] Published: val={data['val']:5.2f}  "
-                    f"bat={data['bat']:5.2f}V  "
-                    f"temp={data['temp']:5.2f}°C  "
-                    f"cnt={data['cnt']}  "
-                    f"age_ms={data['age_ms']}"
-                )
-            else:
-                print(f"✗ Publish failed: {result.rc}")
-
-            # Wait for next interval
-            time.sleep(interval)
+            time.sleep(period_minutes * 60)
 
     except KeyboardInterrupt:
         print("\n" + "-" * 60)
         print("Interrupted by user")
 
     finally:
-        # Cleanup
-        elapsed = time.time() - start_time
         client.loop_stop()
         client.disconnect()
+        elapsed_min = (time.time() - start_time) / 60
 
         print("\nStatistics:")
-        print(f"  Messages sent: {message_count}")
-        print(f"  Duration: {elapsed:.2f} seconds")
-        print(f"  Average rate: {message_count/elapsed:.2f} msg/sec")
-        print(f"  Messages published: {userdata['publish_count']}")
+        print(f"  Connection cycles: {cycle}")
+        print(f"  Datapoints published: {userdata['publish_count']}")
+        print(f"  Elapsed: {elapsed_min:.1f} minutes")
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="MQTT Test Data Publisher - Send random sensor data to MQTT broker",
+        description="MQTT Test Data Publisher - simulate a device sending buffered sensor data",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  # Publish as device_001 at 1 msg/sec
-  %(prog)s --device-id device_001 --rate 1.0
+  # Default: a buffered datapoint every minute, sent every 10 minutes
+  %(prog)s --device-id device_001
 
-  # Publish at 0.5 msg/sec for 60 seconds
-  %(prog)s --device-id sensor_123 --rate 0.5 --duration 60
+  # Check in every 5 minutes, for one hour total
+  %(prog)s --device-id sensor_123 --period-minutes 5 --duration-minutes 60
 
-  # Publish with random data mode at 2 msg/sec
-  %(prog)s --device-id test_device --rate 2.0 --mode random
-
-  # Publish to custom broker
+  # Against a custom broker
   %(prog)s --device-id sensor_001 --broker 192.168.1.100 --port 1883
 
-  # Publish with broker authentication
-  %(prog)s --device-id sensor_001 --username myuser --password mypass
-
-  # Publish to HiveMQ Cloud (TLS on port 8883)
-  %(prog)s --device-id sensor_001 --broker xxxx.s1.eu.hivemq.cloud --port 8883 --tls --username myuser --password mypass
-
-  # Simulate a device that buffers samples before sending (random age_ms up to 2 minutes),
-  # to exercise mqtt-ingestor's per-datapoint timestamp correction
-  %(prog)s --device-id sensor_001 --max-age-ms 120000
+  # Against a TLS broker with authentication (e.g. the self-hosted HiveMQ instance)
+  %(prog)s --device-id sensor_001 --broker mqtt.nessie-circuits.de --port 8883 --tls --username myuser --password mypass
         """,
     )
 
@@ -268,17 +205,19 @@ Examples:
     )
 
     parser.add_argument(
-        "--rate",
-        type=float,
-        default=1.0,
-        help="Publishing rate in messages per second (default: 1.0)",
+        "--period-minutes",
+        type=int,
+        default=10,
+        help="How often the device 'connects' and sends its buffered datapoints, in "
+        "minutes - also how many datapoints (one per minute) are sent each time "
+        "(default: 10)",
     )
 
     parser.add_argument(
-        "--duration",
+        "--duration-minutes",
         type=float,
         default=None,
-        help="Duration in seconds (default: infinite, run until Ctrl+C)",
+        help="Total run time in minutes (default: infinite, run until Ctrl+C)",
     )
 
     parser.add_argument(
@@ -309,66 +248,37 @@ Examples:
     parser.add_argument(
         "--tls",
         action="store_true",
-        help="Connect using TLS (required by brokers like HiveMQ Cloud, typically port 8883)",
+        help="Connect using TLS (required by brokers like HiveMQ, typically port 8883)",
     )
 
     parser.add_argument(
         "--topic-prefix",
         type=str,
         default="sensors",
-        help="MQTT topic prefix (default: <sensors)",
-    )
-
-    parser.add_argument(
-        "--mode",
-        type=str,
-        choices=["realistic", "random", "stable"],
-        default="realistic",
-        help="Data generation mode: realistic (trending values), random (completely random), stable (constant values) (default: realistic)",
-    )
-
-    parser.add_argument(
-        "--max-age-ms",
-        type=int,
-        default=0,
-        help="Simulate a device that buffered this sample before sending - each "
-        "message gets a random age_ms in [0, max] instead of always 0 (default: 0, "
-        "i.e. sent immediately)",
+        help="MQTT topic prefix (default: sensors)",
     )
 
     args = parser.parse_args()
 
-    # Validate rate
-    if args.rate <= 0:
-        parser.error("Rate must be positive")
-    if args.rate > 10:
-        print(f"Warning: High rate ({args.rate} msg/sec) may overwhelm the system")
+    if args.period_minutes < 1:
+        parser.error("--period-minutes must be at least 1")
 
-    # Validate duration
-    if args.duration is not None and args.duration <= 0:
-        parser.error("Duration must be positive")
+    if args.duration_minutes is not None and args.duration_minutes <= 0:
+        parser.error("--duration-minutes must be positive")
 
-    # Validate max age
-    if args.max_age_ms < 0:
-        parser.error("--max-age-ms must not be negative")
-
-    # Validate credentials
     if args.password is not None and args.username is None:
         parser.error("--password requires --username")
 
-    # Run publisher
-    publish_data(
+    run(
         device_id=args.device_id,
-        rate=args.rate,
-        duration=args.duration,
+        period_minutes=args.period_minutes,
+        duration_minutes=args.duration_minutes,
         broker=args.broker,
         port=args.port,
         topic_prefix=args.topic_prefix,
-        mode=args.mode,
         username=args.username,
         password=args.password,
         tls=args.tls,
-        max_age_ms=args.max_age_ms,
     )
 
 

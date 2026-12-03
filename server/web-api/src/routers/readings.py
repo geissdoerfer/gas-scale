@@ -11,8 +11,9 @@ from src.database import get_db
 from src.dependencies import get_current_user, check_device_access
 from src import models
 from src import schemas
-from src.calibration import calculate_weight, reading_to_dict
-from src.cylinder_specs import LOW_BATTERY_VOLTAGE, gas_percentage_remaining
+from src.calibration import reading_to_dict
+from src.cylinder_specs import LOW_BATTERY_VOLTAGE
+from src.fill_level import update_displayed_percentage
 
 router = APIRouter(tags=["Sensor Readings"])
 
@@ -128,13 +129,9 @@ def get_dashboard(
             else:
                 status_value = "ok"
 
-        # Same calculation as /devices/me/status - None until cylinder_type is set
-        # (app onboarding) and there's at least one reading.
-        percentage_remaining = None
-        if latest and device.cylinder_type:
-            weight_kg = calculate_weight(latest.raw_value, device.offset, device.gain)
-            if weight_kg is not None:
-                percentage_remaining = gas_percentage_remaining(weight_kg, device.cylinder_type)
+        # Same stable, hysteresis-gated calculation as /devices/me/status - None until
+        # cylinder_type is set (app onboarding) and there's at least one reading.
+        percentage_remaining = update_displayed_percentage(db, device)
 
         dashboard_devices.append({
             "id": device.id,

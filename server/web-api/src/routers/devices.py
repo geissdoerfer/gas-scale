@@ -15,8 +15,9 @@ from src.dependencies import require_admin, get_current_user, get_current_device
 from src import models
 from src import schemas
 from src import auth
-from src.calibration import calculate_weight, calibration_from_two_point, reading_to_dict
-from src.cylinder_specs import gas_percentage_remaining, battery_percentage, LOW_BATTERY_VOLTAGE
+from src.calibration import calibration_from_two_point, reading_to_dict
+from src.cylinder_specs import battery_percentage, LOW_BATTERY_VOLTAGE
+from src.fill_level import update_displayed_percentage
 
 router = APIRouter(prefix="/devices", tags=["Devices"])
 
@@ -193,13 +194,9 @@ def get_device(
         else:
             status_value = "ok"
 
-    # Same calculation as /devices/me/status - None until cylinder_type is set
-    # (app onboarding, or the admin UI) and there's at least one reading.
-    percentage_remaining = None
-    if latest and device.cylinder_type:
-        weight_kg = calculate_weight(latest.raw_value, device.offset, device.gain)
-        if weight_kg is not None:
-            percentage_remaining = gas_percentage_remaining(weight_kg, device.cylinder_type)
+    # Same stable, hysteresis-gated calculation as /devices/me/status - None until
+    # cylinder_type is set (app onboarding, or the admin UI) and there's at least one reading.
+    percentage_remaining = update_displayed_percentage(db, device)
 
     device_dict = {
         "id": device.id,
@@ -396,10 +393,7 @@ def _build_device_status(device: models.Device, db: Session) -> dict:
             "status": "no_data",
         }
 
-    percentage_remaining = None
-    weight_kg = calculate_weight(latest.raw_value, device.offset, device.gain)
-    if weight_kg is not None:
-        percentage_remaining = gas_percentage_remaining(weight_kg, device.cylinder_type)
+    percentage_remaining = update_displayed_percentage(db, device)
 
     battery_pct = None
     if latest.battery_voltage is not None:

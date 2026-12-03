@@ -42,6 +42,11 @@ class Device(Base):
     # One of "3kg" / "6kg" / "12kg" / "45kg" (schemas.CylinderType), null until the
     # app completes onboarding. Drives the server-side gas percentage calculation.
     cylinder_type = Column(String(10), nullable=True)
+    # The stable, hysteresis-gated percentage actually shown to users (see
+    # fill_level.update_displayed_percentage) - null until there's a reading to compute
+    # one from. This is state, not a cache: it only moves down freely, and only jumps up
+    # on a decisive increase, so it can't be recomputed from scratch on every read.
+    displayed_fill_percentage = Column(Integer, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now())
 
