@@ -215,6 +215,87 @@ class TestDashboard:
         assert data["percentage_remaining"] is None
 
 
+@pytest.mark.readings
+class TestFillLevelHistory:
+    """Test GET /devices/{device_id}/fill-level-history."""
+
+    def test_fill_level_history(self, client, auth_headers_admin, db_session):
+        device = models.Device(
+            device_id="history_device_001",
+            pairing_secret="history-secret",
+            cylinder_type="12kg",  # tare=14.0kg, full=26.0kg
+        )
+        db_session.add(device)
+        db_session.commit()
+
+        t0 = datetime.utcnow() - timedelta(minutes=30)
+        db_session.add(models.SensorReading(time=t0, device_id=device.device_id, raw_value=20.0))  # 50%
+        db_session.add(models.SensorReading(
+            time=t0 + timedelta(minutes=10), device_id=device.device_id, raw_value=17.6  # 30%
+        ))
+        db_session.commit()
+
+        response = client.get(
+            f"/devices/{device.device_id}/fill-level-history",
+            params={
+                "start_time": t0.isoformat(),
+                "end_time": (t0 + timedelta(minutes=20)).isoformat(),
+            },
+            headers=auth_headers_admin,
+        )
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["device_id"] == device.device_id
+        assert [p["percentage_remaining"] for p in data["points"]] == [50, 30]
+
+    def test_fill_level_history_with_timezone_aware_params(self, client, auth_headers_admin, db_session):
+        """The real frontend sends start_time/end_time as JS Date.toISOString(), which
+        always has a trailing 'Z' (timezone-aware) - unlike naive_datetime.isoformat()
+        used in test_fill_level_history above, which is exactly why this slipped past
+        that test: a naive/aware mismatch against sensor_readings.time (naive) must not
+        raise, and previously did."""
+        device = models.Device(
+            device_id="history_device_tz",
+            pairing_secret="history-secret-tz",
+            cylinder_type="12kg",
+        )
+        db_session.add(device)
+        db_session.commit()
+
+        t0 = datetime.utcnow() - timedelta(minutes=30)
+        db_session.add(models.SensorReading(time=t0, device_id=device.device_id, raw_value=20.0))  # 50%
+        db_session.commit()
+
+        response = client.get(
+            f"/devices/{device.device_id}/fill-level-history",
+            params={
+                "start_time": t0.isoformat() + "Z",
+                "end_time": (t0 + timedelta(minutes=10)).isoformat() + "Z",
+            },
+            headers=auth_headers_admin,
+        )
+        assert response.status_code == 200
+        assert [p["percentage_remaining"] for p in response.json()["points"]] == [50]
+
+    def test_fill_level_history_empty_without_cylinder_type(self, client, auth_headers_admin, sample_device, sample_reading):
+        response = client.get(
+            f"/devices/{sample_device.device_id}/fill-level-history", headers=auth_headers_admin
+        )
+        assert response.status_code == 200
+        assert response.json()["points"] == []
+
+    def test_fill_level_history_requires_device_access(self, client, auth_headers_user, sample_device):
+        response = client.get(
+            f"/devices/{sample_device.device_id}/fill-level-history", headers=auth_headers_user
+        )
+        assert response.status_code == 403
+
+    def test_fill_level_history_no_auth(self, client, sample_device):
+        response = client.get(f"/devices/{sample_device.device_id}/fill-level-history")
+        assert response.status_code == 401
+
+
 @pytest.mark.integration
 class TestCompleteFlow:
     """Integration tests for complete user flows."""

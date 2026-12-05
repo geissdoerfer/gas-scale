@@ -201,6 +201,20 @@ class SensorReadingList(BaseModel):
     end_time: Optional[datetime] = None
 
 
+class FillLevelHistoryPoint(BaseModel):
+    time: datetime
+    percentage_remaining: int
+
+
+class FillLevelHistoryResponse(BaseModel):
+    """A sparse step function - one point per actual change in the displayed fill
+    level, not one per reading. See fill_level.compute_fill_level_history."""
+    device_id: str
+    points: List[FillLevelHistoryPoint]
+    start_time: Optional[datetime] = None
+    end_time: Optional[datetime] = None
+
+
 class AggregateReading(BaseModel):
     bucket: datetime
     device_id: str

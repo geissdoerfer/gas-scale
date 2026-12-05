@@ -13,14 +13,21 @@ This module turns the raw, jittery weight signal into a percentage that:
   - drops immediately on a real decrease, but only jumps up on a decisive increase
     (more than 15 points) - smaller apparent increases are assumed to be noise.
 
-The only state this needs beyond the reading history itself is each device's last
-displayed percentage (models.Device.displayed_fill_percentage), so the hysteresis gate
-has something to compare against - it is state, not a cache, so it's never recomputed
-from scratch.
+The only state the *live* value needs beyond the reading history itself is each
+device's last displayed percentage (models.Device.displayed_fill_percentage), so the
+hysteresis gate has something to compare against - it is state, not a cache, so it's
+never recomputed from scratch.
+
+History (compute_fill_level_history) deliberately stores nothing extra: raw_value is
+already kept for every reading, so the whole pipeline - median filter, cylinder-%,
+quantize, hysteresis - can always be replayed over a time range on demand. That means
+fixing a device's calibration or cylinder_type later (as happened before this was
+written - see the git history) automatically corrects the entire history next time it's
+viewed, instead of leaving old, now-wrong values baked into a table somewhere.
 """
-from datetime import timedelta
+from datetime import datetime, timedelta
 from statistics import median
-from typing import Optional
+from typing import List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -35,6 +42,35 @@ QUANTUM = 5  # percentage points; the displayed value is always a multiple of th
 
 def _round_to_quantum(pct: float) -> int:
     return QUANTUM * round(pct / QUANTUM)
+
+
+def _naive(dt: datetime) -> datetime:
+    """
+    Strip tzinfo if present, for comparing datetimes from sources that disagree on
+    timezone-awareness without raising TypeError.
+
+    Confirmed directly against the real database: sensor_readings.time comes back
+    timezone-aware from Postgres (psycopg3 returns TIMESTAMPTZ as aware UTC) but naive
+    from the SQLite used in tests - and start/end passed into
+    compute_fill_level_history can themselves be either (aware if the caller passed an
+    explicit "...Z" query param, e.g. the frontend's Date.toISOString(); naive if the
+    endpoint fell back to datetime.utcnow()). Everything here is UTC regardless, so
+    comparing with tzinfo stripped from both sides is always correct, not just
+    crash-avoiding.
+    """
+    return dt.replace(tzinfo=None) if dt.tzinfo is not None else dt
+
+
+def _apply_hysteresis(previous: Optional[int], quantized: int) -> int:
+    """
+    Decide whether `quantized` (this evaluation's candidate value) replaces `previous`
+    (the last displayed value, None if there isn't one yet).
+    """
+    if previous is None or quantized <= previous:
+        return quantized
+    if quantized - previous > INCREASE_THRESHOLD:
+        return quantized
+    return previous  # increase too small to trust yet
 
 
 def _median_filtered_weight_kg(db: Session, device: models.Device, at_time) -> Optional[float]:
@@ -87,12 +123,83 @@ def update_displayed_percentage(db: Session, device: models.Device) -> Optional[
         return device.displayed_fill_percentage
 
     quantized = _round_to_quantum(raw_pct)
-
-    if device.displayed_fill_percentage is None or quantized <= device.displayed_fill_percentage:
-        device.displayed_fill_percentage = quantized
-    elif quantized - device.displayed_fill_percentage > INCREASE_THRESHOLD:
-        device.displayed_fill_percentage = quantized
-    # else: increase too small to trust yet - keep showing the current value
+    device.displayed_fill_percentage = _apply_hysteresis(device.displayed_fill_percentage, quantized)
 
     db.commit()
     return device.displayed_fill_percentage
+
+
+def compute_fill_level_history(
+    db: Session, device: models.Device, start, end
+) -> List[dict]:
+    """
+    Replay the same pipeline update_displayed_percentage uses, but over every reading in
+    (start, end] instead of just the latest one, returning only the points where the
+    displayed value actually changed - a sparse step function, since most readings won't
+    move a 5%-quantized, hysteresis-gated value at all.
+
+    Readings from up to MEDIAN_WINDOW before `start` are fetched too (not returned) so
+    the median filter and the hysteresis gate both have real context right at the start
+    of the range, instead of starting cold.
+
+    Returns [] if there's no cylinder_type set, or no readings at all in range.
+    """
+    if not device.cylinder_type:
+        return []
+
+    readings = db.query(models.SensorReading).filter(
+        models.SensorReading.device_id == device.device_id,
+        models.SensorReading.time > start - MEDIAN_WINDOW,
+        models.SensorReading.time <= end,
+    ).order_by(models.SensorReading.time.asc()).all()
+
+    if not readings:
+        return []
+
+    points = []
+    displayed: Optional[int] = None
+    last_emitted: Optional[int] = None
+    window: List[models.SensorReading] = []
+
+    for reading in readings:
+        window.append(reading)
+        cutoff = reading.time - MEDIAN_WINDOW
+        while window[0].time <= cutoff:
+            window.pop(0)
+
+        weights = [
+            calculate_weight(r.raw_value, device.offset, device.gain)
+            for r in window
+            if r.raw_value is not None
+        ]
+        if not weights:
+            continue  # no usable weight yet - displayed value (if any) is unchanged
+
+        raw_pct = gas_percentage_remaining(median(weights), device.cylinder_type)
+        if raw_pct is None:
+            continue
+
+        quantized = _round_to_quantum(raw_pct)
+        displayed = _apply_hysteresis(displayed, quantized)
+
+        if _naive(reading.time) < _naive(start):
+            continue  # warm-up only - not part of the requested range
+
+        if displayed != last_emitted:
+            points.append({"time": reading.time, "percentage_remaining": displayed})
+            last_emitted = displayed
+
+    # A step function with a single point can't be drawn as a line - if nothing ever
+    # changed (a real possibility: consumption over a short window can easily be too
+    # small to cross even one 5-point quantum), add a closing point at the last actual
+    # reading in range so the chart can still show the flat value held across the range,
+    # instead of one invisible dot.
+    last_reading_time = readings[-1].time
+    if (
+        displayed is not None
+        and _naive(last_reading_time) >= _naive(start)
+        and (not points or points[-1]["time"] != last_reading_time)
+    ):
+        points.append({"time": last_reading_time, "percentage_remaining": displayed})
+
+    return points

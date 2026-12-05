@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from src import models
-from src.fill_level import update_displayed_percentage
+from src.fill_level import compute_fill_level_history, update_displayed_percentage
 
 
 def make_device(db_session, device_id, cylinder_type="12kg", offset=0.0, gain=1.0):
@@ -158,3 +158,91 @@ class TestUpdateDisplayedPercentage:
         result = update_displayed_percentage(db_session, device)
 
         assert result == 50
+
+
+@pytest.mark.devices
+class TestComputeFillLevelHistory:
+    """Test compute_fill_level_history - the same pipeline as update_displayed_percentage,
+    replayed over a range instead of just the latest reading."""
+
+    def test_no_cylinder_type_returns_empty(self, db_session):
+        device = make_device(db_session, "fh_no_cylinder", cylinder_type=None)
+        t0 = datetime.utcnow()
+        add_reading(db_session, device.device_id, t0, raw_value=20.0)
+
+        result = compute_fill_level_history(db_session, device, t0, t0 + timedelta(hours=1))
+
+        assert result == []
+
+    def test_no_readings_returns_empty(self, db_session):
+        device = make_device(db_session, "fh_no_readings")
+
+        result = compute_fill_level_history(
+            db_session, device, datetime.utcnow(), datetime.utcnow() + timedelta(hours=1)
+        )
+
+        assert result == []
+
+    def test_sparse_step_function(self, db_session):
+        """Only points where the displayed value actually changes are returned - a
+        rejected small increase produces no point at all."""
+        device = make_device(db_session, "fh_sparse")
+        t0 = datetime.utcnow()
+        add_reading(db_session, device.device_id, t0, raw_value=20.0)  # 50%
+        add_reading(db_session, device.device_id, t0 + timedelta(minutes=10), raw_value=17.6)  # 30% - decrease, accepted
+        add_reading(db_session, device.device_id, t0 + timedelta(minutes=20), raw_value=18.8)  # 40% - +10, rejected
+        add_reading(db_session, device.device_id, t0 + timedelta(minutes=30), raw_value=20.0)  # 50% - +20, accepted
+
+        result = compute_fill_level_history(db_session, device, t0, t0 + timedelta(minutes=40))
+
+        assert [(p["time"], p["percentage_remaining"]) for p in result] == [
+            (t0, 50),
+            (t0 + timedelta(minutes=10), 30),
+            (t0 + timedelta(minutes=30), 50),
+        ]
+
+    def test_flat_value_gets_a_closing_point_to_draw_a_line(self, db_session):
+        """If the value never changes across several readings (e.g. consumption too
+        small to cross even one 5-point quantum over a short window - this is what a
+        real device's data looked like), a single point can't be drawn as a line. A
+        closing point at the last reading lets the chart show the flat value held
+        across the whole range instead of one invisible dot."""
+        device = make_device(db_session, "fh_flat")
+        t0 = datetime.utcnow()
+        for minute in range(5):
+            # Tiny raw_value jitter - median-filtered, all land on the same 50% quantum.
+            add_reading(db_session, device.device_id, t0 + timedelta(minutes=minute), raw_value=20.0 + minute * 0.001)
+
+        result = compute_fill_level_history(db_session, device, t0, t0 + timedelta(minutes=10))
+
+        assert [(p["time"], p["percentage_remaining"]) for p in result] == [
+            (t0, 50),
+            (t0 + timedelta(minutes=4), 50),
+        ]
+
+    def test_warms_up_hysteresis_from_before_start_without_emitting_it(self, db_session):
+        """A reading just before `start` still feeds the hysteresis gate (so a real
+        decrease right at the window's edge is recognized as a decrease), but isn't
+        itself included in the returned points."""
+        device = make_device(db_session, "fh_warmup")
+        t0 = datetime.utcnow()
+        warmup_time = t0 + timedelta(minutes=2)  # within the 5-minute lookback of start
+        start = t0 + timedelta(minutes=6)
+        visible_time = t0 + timedelta(minutes=16)
+
+        add_reading(db_session, device.device_id, warmup_time, raw_value=20.0)  # 50%, before start
+        add_reading(db_session, device.device_id, visible_time, raw_value=17.6)  # 30%, after start
+
+        result = compute_fill_level_history(db_session, device, start, visible_time + timedelta(minutes=1))
+
+        assert result == [{"time": visible_time, "percentage_remaining": 30}]
+
+    def test_readings_after_end_are_excluded(self, db_session):
+        device = make_device(db_session, "fh_end_bound")
+        t0 = datetime.utcnow()
+        add_reading(db_session, device.device_id, t0, raw_value=20.0)  # 50%, in range
+        add_reading(db_session, device.device_id, t0 + timedelta(minutes=10), raw_value=17.6)  # 30%, after end
+
+        result = compute_fill_level_history(db_session, device, t0, t0 + timedelta(minutes=5))
+
+        assert result == [{"time": t0, "percentage_remaining": 50}]

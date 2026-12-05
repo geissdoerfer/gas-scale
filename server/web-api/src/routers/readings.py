@@ -13,7 +13,7 @@ from src import models
 from src import schemas
 from src.calibration import reading_to_dict
 from src.cylinder_specs import LOW_BATTERY_VOLTAGE
-from src.fill_level import update_displayed_percentage
+from src.fill_level import compute_fill_level_history, update_displayed_percentage
 
 router = APIRouter(tags=["Sensor Readings"])
 
@@ -84,6 +84,39 @@ def get_readings(
         "count": len(calibrated_readings),
         "start_time": start_time,
         "end_time": end_time
+    }
+
+
+@router.get("/devices/{device_id}/fill-level-history", response_model=schemas.FillLevelHistoryResponse)
+def get_fill_level_history(
+    device_id: str,
+    start_time: Optional[datetime] = Query(None),
+    end_time: Optional[datetime] = Query(None),
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Get the device's stable, hysteresis-gated fill level over a time range - a sparse
+    step function (one point per actual change, not one per reading), computed on
+    demand from the raw reading history rather than stored anywhere. See
+    fill_level.compute_fill_level_history for why it's done this way.
+    """
+    check_device_access(device_id, current_user, db)
+
+    # Default to last 24 hours if not specified
+    if not start_time:
+        start_time = datetime.utcnow() - timedelta(days=1)
+    if not end_time:
+        end_time = datetime.utcnow()
+
+    device = db.query(models.Device).filter(models.Device.device_id == device_id).first()
+    points = compute_fill_level_history(db, device, start_time, end_time) if device else []
+
+    return {
+        "device_id": device_id,
+        "points": points,
+        "start_time": start_time,
+        "end_time": end_time,
     }
 
 

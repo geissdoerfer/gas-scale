@@ -149,12 +149,14 @@
           </div>
 
           <div class="card">
-            <BarChart
-              :data="chartData.consumption"
-              title="Consumption"
-              yAxisLabel="Consumption (kg/min)"
-              unit="kg/min"
+            <InteractiveChart
+              v-if="fillLevelChartData"
+              :data="fillLevelChartData"
+              title="Fill Level"
+              yAxisLabel="Fill Level (%)"
+              unit="%"
             />
+            <p v-else class="no-chart-data">No fill level data for this range yet.</p>
           </div>
         </template>
 
@@ -162,7 +164,7 @@
         <div v-if="chartView === 'combined' && combinedChartData" class="card">
           <InteractiveChart
             :data="combinedChartData"
-            title="Weight & Consumption"
+            title="Weight & Fill Level"
             :show-legend="true"
           />
         </div>
@@ -201,12 +203,12 @@ import { devicesAPI } from '@/services/api'
 import { format, formatDistanceToNow, subHours } from 'date-fns'
 import NavigationBar from '@/components/NavigationBar.vue'
 import InteractiveChart from '@/components/InteractiveChart.vue'
-import BarChart from '@/components/BarChart.vue'
 
 const route = useRoute()
 const router = useRouter()
 
 const device = ref(null)
+const fillLevelHistory = ref([])
 const readings = ref([])
 const loading = ref(false)
 const error = ref('')
@@ -255,56 +257,9 @@ const batteryLevelClass = computed(() => {
 const chartData = computed(() => {
   if (!readings.value || readings.value.length === 0) return null
 
-  const labels = readings.value.map(r => new Date(r.time))
-
-  // Calculate consumption: sum of weight deltas per 1-minute window
-  // Group readings by minute, then sum all negative deltas (consumption)
-  const minuteMap = new Map()
-
-  for (let i = 0; i < readings.value.length; i++) {
-    if (i === 0) continue // Skip first reading as it has no previous point
-
-    const currentWeight = readings.value[i].weight
-    const previousWeight = readings.value[i - 1].weight
-    const currentTime = new Date(readings.value[i].time)
-
-    // Round down to the minute - use the reading's timestamp
-    const minuteKey = new Date(Date.UTC(
-      currentTime.getUTCFullYear(),
-      currentTime.getUTCMonth(),
-      currentTime.getUTCDate(),
-      currentTime.getUTCHours(),
-      currentTime.getUTCMinutes(),
-      0, 0
-    ))
-
-    // Calculate weight delta
-    const weightDelta = currentWeight - previousWeight
-
-    // Sum up deltas for this minute
-    if (!minuteMap.has(minuteKey.getTime())) {
-      minuteMap.set(minuteKey.getTime(), { time: minuteKey, totalDelta: 0 })
-    }
-    minuteMap.get(minuteKey.getTime()).totalDelta += weightDelta
-  }
-
-  // Convert map to arrays for chart
-  const consumptionLabels = []
-  const consumptionData = []
-
-  // Sort by time
-  const sortedMinutes = Array.from(minuteMap.values()).sort((a, b) => a.time - b.time)
-
-  for (const minute of sortedMinutes) {
-    consumptionLabels.push(minute.time)
-    // Positive bar for negative delta (consumption), zero for positive delta
-    const consumption = minute.totalDelta > 25 ? minute.totalDelta : 0
-    consumptionData.push(consumption)
-  }
-
   return {
     weight: {
-      labels,
+      labels: readings.value.map(r => new Date(r.time)),
       datasets: [{
         label: 'Weight (kg)',
         data: readings.value.map(r => r.weight),
@@ -313,106 +268,61 @@ const chartData = computed(() => {
         tension: 0.4,
       }],
     },
-    consumption: {
-      labels: consumptionLabels,
-      datasets: [{
-        label: 'Consumption (kg/min)',
-        data: consumptionData,
-        borderColor: 'rgb(37, 99, 235)',
-        backgroundColor: 'rgba(37, 99, 235, 0.6)',
-      }],
-    },
+  }
+})
+
+// fillLevelHistory is a sparse step function (one point per actual change, see
+// fill_level.compute_fill_level_history) - stepped: 'before' holds each value flat
+// until the next point instead of drawing a sloped line between infrequent samples.
+const fillLevelChartData = computed(() => {
+  if (!fillLevelHistory.value || fillLevelHistory.value.length === 0) return null
+
+  return {
+    labels: fillLevelHistory.value.map(p => new Date(p.time)),
+    datasets: [{
+      label: 'Fill Level (%)',
+      data: fillLevelHistory.value.map(p => p.percentage_remaining),
+      borderColor: 'rgb(16, 185, 129)',
+      backgroundColor: 'rgba(16, 185, 129, 0.1)',
+      stepped: 'before',
+    }],
   }
 })
 
 const combinedChartData = computed(() => {
   if (!readings.value || readings.value.length === 0) return null
 
-  const labels = readings.value.map(r => new Date(r.time))
-
-  // Calculate consumption data: sum of weight deltas per 1-minute window
-  const minuteMap = new Map()
-
-  for (let i = 0; i < readings.value.length; i++) {
-    if (i === 0) continue
-
-    const currentWeight = readings.value[i].weight
-    const previousWeight = readings.value[i - 1].weight
-    const currentTime = new Date(readings.value[i].time)
-
-    // Round down to the minute - use the reading's timestamp
-    const minuteKey = new Date(Date.UTC(
-      currentTime.getUTCFullYear(),
-      currentTime.getUTCMonth(),
-      currentTime.getUTCDate(),
-      currentTime.getUTCHours(),
-      currentTime.getUTCMinutes(),
-      0, 0
-    ))
-
-    // Calculate weight delta
-    const weightDelta = currentWeight - previousWeight
-
-    // Sum up deltas for this minute
-    if (!minuteMap.has(minuteKey.getTime())) {
-      minuteMap.set(minuteKey.getTime(), { time: minuteKey, totalDelta: 0 })
-    }
-    minuteMap.get(minuteKey.getTime()).totalDelta += weightDelta
-  }
-
-  // Create consumption array matching weight data timestamps
-  // For combined view, we'll interpolate consumption data to match weight timestamps
-  const consumptionByMinute = new Map()
-  for (const [timestamp, data] of minuteMap.entries()) {
-    const consumption = data.totalDelta < 0 ? -data.totalDelta : 0
-    consumptionByMinute.set(timestamp, consumption)
-  }
-
-  // Map consumption to weight timestamps
-  const consumptionData = readings.value.map(r => {
-    const time = new Date(r.time)
-    const minuteKey = new Date(Date.UTC(
-      time.getUTCFullYear(),
-      time.getUTCMonth(),
-      time.getUTCDate(),
-      time.getUTCHours(),
-      time.getUTCMinutes(),
-      0, 0
-    )).getTime()
-    return consumptionByMinute.get(minuteKey) || 0
-  })
-
-  // Normalize data to 0-100 scale for combined view
+  // Weight has a reading roughly every minute; fill level only has a point when it
+  // actually changes, so it's plotted as its own {x, y} series instead of being
+  // forced onto the weight series' timestamps - Chart.js handles two differently
+  // timed series on one time-scale chart just fine.
   const weightValues = readings.value.map(r => r.weight).filter(v => v != null)
-  const consumptionValues = consumptionData.filter(v => v != null && v > 0)
-
   const weightMin = Math.min(...weightValues)
   const weightMax = Math.max(...weightValues)
-  const consumptionMin = 0
-  const consumptionMax = consumptionValues.length > 0 ? Math.max(...consumptionValues) : 1
-
   const normalize = (value, min, max) => {
     if (max === min) return 50
     return ((value - min) / (max - min)) * 100
   }
 
   return {
-    labels,
     datasets: [
       {
         label: 'Weight',
-        data: readings.value.map(r => r.weight ? normalize(r.weight, weightMin, weightMax) : null),
+        data: readings.value.map(r => ({
+          x: new Date(r.time),
+          y: r.weight != null ? normalize(r.weight, weightMin, weightMax) : null,
+        })),
         borderColor: 'rgb(37, 99, 235)',
         backgroundColor: 'rgba(37, 99, 235, 0.1)',
         tension: 0.4,
         yAxisID: 'y',
       },
       {
-        label: 'Consumption',
-        data: consumptionData.map(c => c > 0 ? normalize(c, consumptionMin, consumptionMax) : 0),
+        label: 'Fill Level (%)',
+        data: fillLevelHistory.value.map(p => ({ x: new Date(p.time), y: p.percentage_remaining })),
         borderColor: 'rgb(16, 185, 129)',
         backgroundColor: 'rgba(16, 185, 129, 0.1)',
-        tension: 0.4,
+        stepped: 'before',
         yAxisID: 'y',
       },
     ],
@@ -466,6 +376,22 @@ const fetchReadings = async (hours) => {
   }
 }
 
+const fetchFillLevelHistory = async (hours) => {
+  try {
+    const endTime = new Date()
+    const startTime = subHours(endTime, hours)
+
+    const response = await devicesAPI.getFillLevelHistory(route.params.id, {
+      start_time: startTime.toISOString(),
+      end_time: endTime.toISOString(),
+    })
+
+    fillLevelHistory.value = response.data.points
+  } catch (err) {
+    error.value = err.response?.data?.detail || 'Failed to load fill level history'
+  }
+}
+
 const flashUpdate = (field) => {
   recentlyUpdated.value[field] = true
   setTimeout(() => {
@@ -494,6 +420,7 @@ const toggleLiveUpdates = () => {
 const selectTimeRange = (hours) => {
   selectedRange.value = hours
   fetchReadings(hours)
+  fetchFillLevelHistory(hours)
 }
 
 const formatValue = (value) => {
@@ -542,11 +469,13 @@ const goBack = () => {
 onMounted(() => {
   fetchDevice()
   fetchReadings(selectedRange.value)
+  fetchFillLevelHistory(selectedRange.value)
 
   // Auto-refresh charts every 30 seconds if enabled
   chartRefreshInterval = setInterval(() => {
     if (autoRefreshCharts.value) {
       fetchReadings(selectedRange.value)
+      fetchFillLevelHistory(selectedRange.value)
     }
   }, 30000)
 })
@@ -767,6 +696,13 @@ onBeforeUnmount(() => {
   text-align: right;
   font-size: 13px;
   color: #6b7280;
+}
+
+.no-chart-data {
+  padding: 60px 20px;
+  text-align: center;
+  color: #9ca3af;
+  font-size: 14px;
 }
 
 .time-ago {

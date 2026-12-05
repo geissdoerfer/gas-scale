@@ -96,6 +96,7 @@ export const devicesAPI = {
   unassign: (deviceId, userId) => api.delete(`/devices/${deviceId}/unassign/${userId}`),
   getLatest: (deviceId) => api.get(`/devices/${deviceId}/latest`),
   getReadings: (deviceId, params) => api.get(`/devices/${deviceId}/readings`, { params }),
+  getFillLevelHistory: (deviceId, params) => api.get(`/devices/${deviceId}/fill-level-history`, { params }),
 }
 
 // Dashboard API
