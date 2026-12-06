@@ -1,5 +1,9 @@
 package com.example.verolic.ui.main
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -25,9 +29,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -35,8 +41,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.verolic.data.model.CylinderType
 import com.example.verolic.data.model.DeviceHealth
+import com.example.verolic.di.LocalAlertSettingsStore
 import com.example.verolic.di.LocalDeviceRepository
 import com.example.verolic.di.viewModelFactory
+import com.example.verolic.ui.alerts.hasNotificationPermission
 import com.example.verolic.ui.components.BatteryIndicator
 import com.example.verolic.ui.components.GasGauge
 import com.example.verolic.ui.components.StatusBadge
@@ -45,6 +53,7 @@ import com.example.verolic.ui.components.StatusBadge
 @Composable
 fun MainScreen(
     onChangeCylinderType: () -> Unit,
+    onLowGasAlert: () -> Unit,
     onUnpaired: () -> Unit
 ) {
     val deviceRepository = LocalDeviceRepository.current
@@ -55,6 +64,22 @@ fun MainScreen(
 
     LaunchedEffect(uiState) {
         if (uiState is MainUiState.Unpaired) onUnpaired()
+    }
+
+    // Low-gas alerts default to on, so ask for the API 33+ notification permission up front
+    // rather than leaving the user to discover it in the alert settings screen.
+    val context = LocalContext.current
+    val alertSettingsStore = LocalAlertSettingsStore.current
+    var askedForNotifications by rememberSaveable { mutableStateOf(false) }
+    val notificationPermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedForNotifications &&
+            alertSettingsStore.settings.value.enabled && !hasNotificationPermission(context)
+        ) {
+            askedForNotifications = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     LifecycleResumeEffect(viewModel) {
@@ -75,6 +100,13 @@ fun MainScreen(
                                 onClick = {
                                     menuExpanded = false
                                     onChangeCylinderType()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Low gas alert") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onLowGasAlert()
                                 }
                             )
                             DropdownMenuItem(

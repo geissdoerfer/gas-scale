@@ -8,6 +8,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.verolic.data.local.PairState
 import com.example.verolic.data.repository.DeviceRepository
+import com.example.verolic.ui.alerts.LowGasAlertScreen
 import com.example.verolic.ui.cylinder.CylinderPickerScreen
 import com.example.verolic.ui.main.MainScreen
 import com.example.verolic.ui.pairing.PairingScreen
@@ -57,8 +58,12 @@ fun VerolicNavHost(deviceRepository: DeviceRepository) {
         composable(Routes.MAIN) {
             MainScreen(
                 onChangeCylinderType = { navController.navigate(Routes.CYLINDER_PICKER) },
+                onLowGasAlert = { navController.navigate(Routes.LOW_GAS_ALERT) },
                 onUnpaired = { navController.navigateToPairingFresh() }
             )
+        }
+        composable(Routes.LOW_GAS_ALERT) {
+            LowGasAlertScreen(onBack = { navController.popBackStack() })
         }
     }
 }

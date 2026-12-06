@@ -12,6 +12,7 @@ import com.example.verolic.data.network.dto.CylinderUpdateRequestDto
 import com.example.verolic.data.network.dto.DevicePairRequestDto
 import com.example.verolic.data.network.dto.DeviceStatusResponseDto
 import com.example.verolic.data.network.dto.ErrorResponseDto
+import com.example.verolic.notifications.LowGasAlerter
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.Json
 import retrofit2.HttpException
@@ -19,7 +20,8 @@ import java.io.IOException
 
 class DeviceRepository(
     private val apiService: ApiService,
-    private val tokenStore: TokenStore
+    private val tokenStore: TokenStore,
+    private val lowGasAlerter: LowGasAlerter
 ) {
     val pairState: StateFlow<PairState> = tokenStore.pairState
 
@@ -30,16 +32,18 @@ class DeviceRepository(
 
     suspend fun setCylinderType(type: CylinderType): ApiResult<DeviceStatus> = safeCall {
         apiService.setCylinderType(CylinderUpdateRequestDto(type.apiValue)).toDomain()
+            .also(lowGasAlerter::onStatus)
     }
 
     suspend fun getStatus(): ApiResult<DeviceStatus> = safeCall {
-        apiService.getStatus().toDomain()
+        apiService.getStatus().toDomain().also(lowGasAlerter::onStatus)
     }
 
     /** Purely local: clears the stored token. See android/app_plan.md §3.3 for why no
      * server call is needed - the pairing secret is static and reusable. */
     fun unpair() {
         tokenStore.clear()
+        lowGasAlerter.reset()
     }
 
     private suspend fun <T> safeCall(block: suspend () -> T): ApiResult<T> {

@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import com.example.verolic.di.LocalAlertSettingsStore
 import com.example.verolic.di.LocalDeviceRepository
 import com.example.verolic.ui.nav.VerolicNavHost
 import com.example.verolic.ui.theme.VerolicTheme
@@ -14,11 +15,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val deviceRepository = (application as VerolicApplication).deviceRepository
+        val app = application as VerolicApplication
+        val deviceRepository = app.deviceRepository
 
         setContent {
             VerolicTheme {
-                CompositionLocalProvider(LocalDeviceRepository provides deviceRepository) {
+                CompositionLocalProvider(
+                    LocalDeviceRepository provides deviceRepository,
+                    LocalAlertSettingsStore provides app.alertSettingsStore
+                ) {
                     VerolicNavHost(deviceRepository)
                 }
             }

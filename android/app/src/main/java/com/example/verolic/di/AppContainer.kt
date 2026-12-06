@@ -3,10 +3,15 @@ package com.example.verolic.di
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.example.verolic.data.local.AlertSettingsStore
 import com.example.verolic.data.repository.DeviceRepository
 
 val LocalDeviceRepository = staticCompositionLocalOf<DeviceRepository> {
     error("No DeviceRepository provided - wrap the app in CompositionLocalProvider(LocalDeviceRepository provides ...)")
+}
+
+val LocalAlertSettingsStore = staticCompositionLocalOf<AlertSettingsStore> {
+    error("No AlertSettingsStore provided - wrap the app in CompositionLocalProvider(LocalAlertSettingsStore provides ...)")
 }
 
 /** One-off [ViewModelProvider.Factory] for a ViewModel with a non-trivial constructor. */
