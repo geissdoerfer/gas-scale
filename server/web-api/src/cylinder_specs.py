@@ -7,7 +7,7 @@ have NOT been verified against real hardware or a specific manufacturer's cylind
 Confirm real values before trusting percentage_remaining in production.
 """
 
-from typing import NamedTuple, Optional
+from typing import List, NamedTuple, Optional, Tuple
 
 
 class CylinderSpec(NamedTuple):
@@ -23,10 +23,20 @@ CYLINDER_SPECS: dict[str, CylinderSpec] = {
     "45kg": CylinderSpec(tare_kg=25.0, full_kg=70.0),
 }
 
-# Placeholder linear voltage -> charge mapping; replace with a real discharge curve for
-# the device's battery chemistry once available.
-BATTERY_VOLTAGE_EMPTY = 3.2
-BATTERY_VOLTAGE_FULL = 4.2
+# Single-cell Li-ion discharge curve, approximated as three linear segments (voltage,
+# percentage) instead of one straight line from empty to full - a real cell holds
+# voltage much flatter across the middle of its capacity than a straight line would
+# suggest, and drops steeply at both ends. Descending by voltage; the first two points
+# bound the initial steep drop, the middle two bound the long flat plateau, the last
+# two bound the final steep drop near empty. Standard reference points for a single
+# cell, not fitted to this device's own cells - revisit if real cells behave
+# differently in practice.
+BATTERY_DISCHARGE_CURVE: List[Tuple[float, float]] = [
+    (4.20, 100.0),  # full charge
+    (3.90, 80.0),   # end of the initial steep drop
+    (3.60, 20.0),   # start of the final steep drop
+    (3.00, 0.0),    # cutoff / empty
+]
 
 # Below this, a device's status is reported as "low_battery" (devices.py, readings.py).
 LOW_BATTERY_VOLTAGE = 3.4
@@ -49,7 +59,20 @@ def gas_percentage_remaining(
 
 
 def battery_percentage(voltage: float) -> int:
-    """Battery charge percentage estimated from voltage, clamped to [0, 100]."""
-    span = BATTERY_VOLTAGE_FULL - BATTERY_VOLTAGE_EMPTY
-    pct = (voltage - BATTERY_VOLTAGE_EMPTY) / span * 100.0
-    return round(max(0.0, min(100.0, pct)))
+    """Battery charge percentage estimated from voltage via the piecewise-linear
+    discharge curve in BATTERY_DISCHARGE_CURVE, clamped to [0, 100]."""
+    curve = BATTERY_DISCHARGE_CURVE
+
+    if voltage >= curve[0][0]:
+        return round(curve[0][1])
+    if voltage <= curve[-1][0]:
+        return round(curve[-1][1])
+
+    for (v_hi, pct_hi), (v_lo, pct_lo) in zip(curve, curve[1:]):
+        if v_lo <= voltage <= v_hi:
+            frac = (voltage - v_lo) / (v_hi - v_lo)
+            return round(pct_lo + frac * (pct_hi - pct_lo))
+
+    # Unreachable: the two bounds checks above cover anything outside curve's range,
+    # and the loop covers every segment within it.
+    raise AssertionError(f"voltage {voltage} not covered by BATTERY_DISCHARGE_CURVE")
