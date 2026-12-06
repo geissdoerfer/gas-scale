@@ -30,9 +30,9 @@ The app stack (database, mqtt-ingestor, web-api, frontend) is one `docker-compos
 Broker and app stack run on the same server (`mqtt.nessie-circuits.de`). Playbooks live in `deploy/`, run in order:
 
 1. `01-bootstrap.yml` / `02-lock-root.yml` - one-time server setup (sudo user, lock down SSH).
-2. `firewall.yml` - opens 22, 8000, 3000, 8883, 80. Re-run whenever `group_vars/all.yml`'s `allowed_tcp_ports` changes.
+2. `firewall.yml` - opens 22, 443, 8883, 80. Re-run whenever `group_vars/all.yml`'s `allowed_tcp_ports` changes.
 3. `03-hivemq.yml` - deploys HiveMQ (Let's Encrypt TLS, one MQTT user from `hivemq_mqtt_credentials.txt`).
-4. `04-app-stack.yml` - deploys database + mqtt-ingestor + web-api + frontend. Needs `deploy/app-secrets.yml` (copy from `app-secrets.yml.example`, fill in).
+4. `04-app-stack.yml` - deploys database + mqtt-ingestor + web-api + frontend. Needs `deploy/app-secrets.yml` (copy from `app-secrets.yml.example`, fill in). Also reuses HiveMQ's Let's Encrypt cert (same domain) to terminate TLS on the frontend - see the "TLS" tasks in that playbook and `frontend/docker-entrypoint.sh`.
 
 ```bash
 cd deploy
@@ -41,6 +41,7 @@ ansible-playbook firewall.yml
 ansible-playbook 04-app-stack.yml
 ```
 
-- Frontend: http://mqtt.nessie-circuits.de:3000 - Web API: http://mqtt.nessie-circuits.de:8000
+- Frontend (and, via its `/api/` proxy, web-api): https://mqtt.nessie-circuits.de
+- web-api and the frontend's plain-http listener are no longer publicly reachable (both bind `127.0.0.1` only in `docker-compose.yml`, mirroring Postgres below) - for direct access (Swagger `/docs`, `register_device.py --api-url`), tunnel first: `ssh -L 8000:localhost:8000 kai@v2202610438770540225.happysrv.de`, then use `http://localhost:8000`.
 - HiveMQ Control Center is loopback-only - tunnel with `ssh -L 8080:localhost:8080 kai@v2202610438770540225.happysrv.de`, then browse http://localhost:8080
 - Redeploy after a code change: re-run `04-app-stack.yml`.

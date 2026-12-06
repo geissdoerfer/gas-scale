@@ -18,6 +18,11 @@ class User(Base):
     email = Column(String(100), unique=True, nullable=False, index=True)
     password_hash = Column(String(255), nullable=False)
     role = Column(String(20), nullable=False)  # 'admin' or 'user'
+    # Login lockout state - see auth.MAX_FAILED_LOGIN_ATTEMPTS. Reset to 0/None on any
+    # successful login; failed_login_attempts increments on each wrong password and
+    # trips locked_until once it crosses the threshold.
+    failed_login_attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    locked_until = Column(TIMESTAMP(timezone=True), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now())
 

@@ -111,3 +111,7 @@ labels/output/
 server/hivemq_key.txt
 server/hivemq_mqtt_credentials.txt
 server/deploy/app-secrets.yml
+
+# Auto-created by Docker for the frontend's TLS bind mount when TLS_DIR isn't set
+# (local dev) - see server/docker-compose.yml.
+server/tls/

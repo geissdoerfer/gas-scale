@@ -1,0 +1,23 @@
+# Only installed into /etc/nginx/conf.d/ by docker-entrypoint.sh, and only when
+# /etc/nginx/tls/fullchain.pem + privkey.pem are both present (bind-mounted in by the
+# remote deploy - see docker-compose.yml and deploy/04-app-stack.yml). Local dev has
+# neither the files nor this server block, and keeps using plain :3000 unchanged.
+#
+# Terminates TLS and reverse-proxies everything to the plain server block in
+# nginx.conf over loopback, rather than duplicating its static-file/`/api/` proxy
+# logic here - that block already does the right thing for both.
+server {
+    listen 443 ssl;
+    server_name _;
+
+    ssl_certificate     /etc/nginx/tls/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}

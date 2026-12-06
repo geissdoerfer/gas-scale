@@ -114,6 +114,47 @@
         mode: "0600"
       no_log: true
 
+    # TLS for the frontend (and, through its /api/ proxy, web-api) - reuses the
+    # Let's Encrypt cert 03-hivemq.yml already obtains for this same domain, rather
+    # than issuing a second one. See frontend/docker-entrypoint.sh for how the
+    # frontend container turns this into a listener on :443, and docker-compose.yml
+    # for the bind mount.
+    - name: Create app TLS cert directory
+      ansible.builtin.file:
+        path: "{{ app_tls_dir }}"
+        state: directory
+        mode: "0750"
+      become: true
+
+    - name: Deploy certbot deploy-hook (syncs the cert into the app stack's TLS dir and restarts the frontend)
+      ansible.builtin.copy:
+        dest: /etc/letsencrypt/renewal-hooks/deploy/app-tls.sh
+        mode: "0750"
+        content: |
+          #!/bin/sh
+          set -e
+          LIVE_DIR="/etc/letsencrypt/live/{{ hivemq_domain }}"
+          TLS_DIR="{{ app_tls_dir }}"
+
+          install -d -m 750 -o root -g root "${TLS_DIR}"
+          install -m 640 -o root -g root "${LIVE_DIR}/fullchain.pem" "${TLS_DIR}/fullchain.pem"
+          install -m 640 -o root -g root "${LIVE_DIR}/privkey.pem" "${TLS_DIR}/privkey.pem"
+
+          docker compose --project-directory "{{ app_dir }}" restart frontend
+      become: true
+
+    # Runs the hook now (not just on the next renewal) so TLS is live immediately
+    # after this playbook - 03-hivemq.yml must have already obtained the cert.
+    - name: Populate the app TLS dir from the existing certificate now
+      ansible.builtin.command: /etc/letsencrypt/renewal-hooks/deploy/app-tls.sh
+      become: true
+      changed_when: false
+      # On the very first deploy, before the frontend container exists yet, the
+      # hook's `docker compose restart frontend` has nothing to restart and fails -
+      # harmless, the cert is still copied by then, and the next task brings the
+      # stack up (already with the cert in place).
+      failed_when: false
+
     - name: Ensure the app stack is running
       ansible.builtin.command: docker compose up -d --build
       args:

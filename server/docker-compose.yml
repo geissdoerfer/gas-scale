@@ -77,7 +77,11 @@ services:
       API_CORS_ORIGINS: ${API_CORS_ORIGINS}
       LOG_LEVEL: ${LOG_LEVEL}
     ports:
-      - "8000:8000"
+      # Loopback-only, same reasoning as postgres above: nothing legitimate talks to
+      # web-api directly - the browser SPA and the Android app both go through
+      # frontend's /api proxy (now TLS-terminated, see frontend below). Direct access
+      # (Swagger /docs, register_device.py et al) still works via an SSH tunnel.
+      - "127.0.0.1:8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -94,7 +98,16 @@ services:
       dockerfile: Dockerfile
     container_name: duoclean-frontend
     ports:
-      - "3000:3000"
+      # Loopback-only - see the web-api note above. 443 is the only one actually
+      # meant to be public (see deploy/04-app-stack.yml); harmless if TLS_DIR has no
+      # certs in it (e.g. local dev), docker-entrypoint.sh then just never opens 443
+      # inside the container, so nothing's listening on the other end of this mapping.
+      - "127.0.0.1:3000:3000"
+      - "443:443"
+    volumes:
+      # Populated by deploy/04-app-stack.yml's certbot deploy-hook; empty/nonexistent
+      # locally, which is fine - see frontend/docker-entrypoint.sh.
+      - ${TLS_DIR:-./tls}:/etc/nginx/tls:ro
     depends_on:
       - web-api
     restart: unless-stopped

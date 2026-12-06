@@ -22,9 +22,13 @@ android {
         // Points at the web-api of the deployed stack, via the frontend's nginx, which
         // proxies /api/ to web-api and strips the prefix (see ../server/frontend/nginx.conf).
         // The trailing slash matters: Retrofit resolves relative paths against it.
-        // For a locally-run docker compose stack on the emulator, use
-        // "http://10.0.2.2:8000/" instead (10.0.2.2 = host machine's localhost).
-        buildConfigField("String", "API_BASE_URL", "\"http://mqtt.nessie-circuits.de:3000/api/\"")
+        // https on 443, terminated by that same nginx (see ../server/frontend/docker-entrypoint.sh) -
+        // the deployed stack no longer has a plaintext listener at all (see
+        // ../server/README.md's Remote deployment section).
+        // For a locally-run docker compose stack on the emulator (plain http, no TLS
+        // locally), use "http://10.0.2.2:3000/api/" instead (10.0.2.2 = host machine's
+        // localhost).
+        buildConfigField("String", "API_BASE_URL", "\"https://mqtt.nessie-circuits.de/api/\"")
     }
 
     buildTypes {

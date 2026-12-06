@@ -40,12 +40,26 @@ def login(
             detail="Incorrect username or password"
         )
 
+    # Locked out from too many recent failed attempts - rejected before even checking
+    # the password, so a correct password can't bypass the lockout early.
+    lockout_remaining = auth.get_lockout_remaining(user)
+    if lockout_remaining is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many failed login attempts. Try again in {max(1, round(lockout_remaining.total_seconds() / 60))} minute(s)."
+        )
+
     # Verify password
     if not auth.verify_password(credentials.password, user.password_hash):
+        auth.register_failed_login(user)
+        db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password"
         )
+
+    auth.register_successful_login(user)
+    db.commit()
 
     # Create tokens
     token_data = {

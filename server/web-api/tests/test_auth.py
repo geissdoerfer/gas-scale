@@ -52,6 +52,66 @@ class TestLogin:
 
 
 @pytest.mark.auth
+class TestLoginLockout:
+    """Brute-force protection: /auth/login has no other rate limiting, so repeated
+    wrong passwords must lock the account out for a while instead of being retryable
+    forever."""
+
+    def test_locks_out_after_max_failed_attempts(self, client, admin_user):
+        for _ in range(5):
+            response = client.post(
+                "/auth/login", json={"username": "admin", "password": "wrong"}
+            )
+            assert response.status_code == 401
+
+        # The 6th attempt, even with the correct password, is rejected by the lockout.
+        response = client.post(
+            "/auth/login", json={"username": "admin", "password": "admin123"}
+        )
+        assert response.status_code == 429
+        assert "minute" in response.json()["detail"]
+
+    def test_attempts_below_threshold_do_not_lock(self, client, admin_user):
+        for _ in range(4):
+            client.post("/auth/login", json={"username": "admin", "password": "wrong"})
+
+        # Still under the threshold - the correct password works normally.
+        response = client.post(
+            "/auth/login", json={"username": "admin", "password": "admin123"}
+        )
+        assert response.status_code == 200
+
+    def test_successful_login_resets_failed_count(self, client, admin_user, db_session):
+        for _ in range(3):
+            client.post("/auth/login", json={"username": "admin", "password": "wrong"})
+
+        response = client.post(
+            "/auth/login", json={"username": "admin", "password": "admin123"}
+        )
+        assert response.status_code == 200
+
+        db_session.refresh(admin_user)
+        assert admin_user.failed_login_attempts == 0
+        assert admin_user.locked_until is None
+
+    def test_lockout_expires(self, client, admin_user, db_session):
+        from datetime import datetime, timedelta
+
+        for _ in range(5):
+            client.post("/auth/login", json={"username": "admin", "password": "wrong"})
+
+        # Simulate the lockout window having already passed.
+        db_session.refresh(admin_user)
+        admin_user.locked_until = datetime.utcnow() - timedelta(seconds=1)
+        db_session.commit()
+
+        response = client.post(
+            "/auth/login", json={"username": "admin", "password": "admin123"}
+        )
+        assert response.status_code == 200
+
+
+@pytest.mark.auth
 class TestTokenRefresh:
     """Test token refresh endpoint."""
 
