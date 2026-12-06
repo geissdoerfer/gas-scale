@@ -1,5 +1,6 @@
 package com.example.verolic.data.repository
 
+import android.util.Log
 import com.example.verolic.data.local.PairState
 import com.example.verolic.data.local.TokenStore
 import com.example.verolic.data.model.ApiResult
@@ -56,6 +57,7 @@ class DeviceRepository(
             }
             ApiResult.Error(extractErrorMessage(e))
         } catch (e: IOException) {
+            Log.w(TAG, "Request failed", e)
             ApiResult.Error("Couldn't reach the server. Check your connection and try again.")
         }
     }
@@ -73,6 +75,7 @@ class DeviceRepository(
     }
 
     private companion object {
+        const val TAG = "DeviceRepository"
         val errorJson = Json { ignoreUnknownKeys = true }
     }
 }

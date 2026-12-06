@@ -8,11 +8,12 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 
 /**
- * Feeds camera frames to ML Kit's on-device barcode scanner and reports the first decoded
- * value. Stops reporting after a hit until [resume] is called, so a code held in frame
- * doesn't fire the callback repeatedly while a pairing request is in flight.
+ * Feeds camera frames to ML Kit's on-device barcode scanner and reports decoded values.
+ * Once [onQrCodeDetected] accepts a value (returns true), stops reporting until [resume]
+ * is called, so a code held in frame doesn't fire the callback repeatedly while a pairing
+ * request is in flight. Rejected values keep the scanner running.
  */
-class QrCodeAnalyzer(private val onQrCodeDetected: (String) -> Unit) : ImageAnalysis.Analyzer {
+class QrCodeAnalyzer(private val onQrCodeDetected: (String) -> Boolean) : ImageAnalysis.Analyzer {
 
     private val scanner = BarcodeScanning.getClient()
 
@@ -41,8 +42,7 @@ class QrCodeAnalyzer(private val onQrCodeDetected: (String) -> Unit) : ImageAnal
             .addOnSuccessListener { barcodes ->
                 if (!isPaused) {
                     barcodes.firstNotNullOfOrNull { it.rawValue }?.let { value ->
-                        isPaused = true
-                        onQrCodeDetected(value)
+                        if (onQrCodeDetected(value)) isPaused = true
                     }
                 }
             }

@@ -109,7 +109,9 @@ fun PairingScreen(onPaired: () -> Unit) {
                             .clip(RoundedCornerShape(16.dp)),
                         paused = uiState is PairingUiState.Pairing,
                         onQrCodeDetected = { raw ->
-                            PairingPayload.parse(raw)?.let { viewModel.pair(it) }
+                            val payload = PairingPayload.parse(raw)
+                            if (payload != null) viewModel.pair(payload) else viewModel.onUnrecognizedQrCode()
+                            payload != null
                         }
                     )
                 } else {
@@ -181,7 +183,7 @@ fun PairingScreen(onPaired: () -> Unit) {
 private fun QrScannerView(
     modifier: Modifier = Modifier,
     paused: Boolean,
-    onQrCodeDetected: (String) -> Unit
+    onQrCodeDetected: (String) -> Boolean
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current

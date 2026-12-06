@@ -22,6 +22,12 @@ class PairingViewModel(private val deviceRepository: DeviceRepository) : ViewMod
     private val _uiState = MutableStateFlow<PairingUiState>(PairingUiState.Idle)
     val uiState: StateFlow<PairingUiState> = _uiState.asStateFlow()
 
+    /** For a scanned code that isn't a pairing payload. Doesn't override an in-flight pairing. */
+    fun onUnrecognizedQrCode() {
+        if (_uiState.value is PairingUiState.Pairing) return
+        _uiState.value = PairingUiState.Error("That QR code isn't a Verolic device label.")
+    }
+
     fun pair(payload: PairingPayload) {
         if (_uiState.value is PairingUiState.Pairing) return
         _uiState.value = PairingUiState.Pairing
