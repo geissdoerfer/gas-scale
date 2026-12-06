@@ -25,14 +25,17 @@ class GasCheckWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     companion object {
         private const val WORK_NAME = "gas_check"
-        private const val INTERVAL_MINUTES = 60L
+        // WorkManager's minimum period (PeriodicWorkRequest.MIN_PERIODIC_INTERVAL_MILLIS).
+        // Android may still defer runs further in Doze / for rarely-used apps.
+        private const val INTERVAL_MINUTES = 15L
 
+        /** UPDATE rather than KEEP, so an interval change here also reaches already-scheduled work. */
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<GasCheckWorker>(INTERVAL_MINUTES, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
             WorkManager.getInstance(context)
-                .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+                .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
         }
 
         fun cancel(context: Context) {
