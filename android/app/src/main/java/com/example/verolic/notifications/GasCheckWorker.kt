@@ -9,17 +9,22 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.verolic.VerolicApplication
+import com.example.verolic.data.model.ApiResult
 import java.util.concurrent.TimeUnit
 
 /**
- * Background status poll so low-gas alerts fire while the app isn't open. The alert itself
- * is raised inside DeviceRepository.getStatus() - this worker just triggers the fetch.
+ * Background status poll so alerts fire while the app isn't open. The alerts themselves
+ * are raised inside DeviceRepository.getStatus() - this worker just triggers the fetch.
  */
 class GasCheckWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        (applicationContext as VerolicApplication).deviceRepository.getStatus()
-        // Errors are fine to drop: the next period tries again, and gas levels move slowly.
+        val app = applicationContext as VerolicApplication
+        val result = app.deviceRepository.getStatus()
+        // Losing the pairing also cancels this worker, so say so or alerts just silently stop.
+        // No suspension point in between, so that cancellation can't pre-empt the notification.
+        if (result is ApiResult.Error && result.pairingLost) app.lowGasAlerter.notifyPairingLost()
+        // Other errors are fine to drop: the next period tries again, and gas levels move slowly.
         return Result.success()
     }
 

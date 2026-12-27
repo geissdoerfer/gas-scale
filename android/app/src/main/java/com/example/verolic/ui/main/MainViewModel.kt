@@ -15,7 +15,9 @@ import kotlinx.coroutines.launch
 
 sealed interface MainUiState {
     data object Loading : MainUiState
-    data class Loaded(val status: DeviceStatus, val refreshing: Boolean = false) : MainUiState
+    /** [error]: the latest poll failed, and [status] is what we last got before that. */
+    data class Loaded(val status: DeviceStatus, val refreshing: Boolean = false, val error: String? = null) :
+        MainUiState
     data class Error(val message: String) : MainUiState
     data object Unpaired : MainUiState
 }
@@ -50,6 +52,7 @@ class MainViewModel(private val deviceRepository: DeviceRepository) : ViewModel(
     }
 
     fun unpair() {
+        stopPolling()
         deviceRepository.unpair()
         _uiState.value = MainUiState.Unpaired
     }
@@ -57,13 +60,18 @@ class MainViewModel(private val deviceRepository: DeviceRepository) : ViewModel(
     private suspend fun loadStatus() {
         (_uiState.value as? MainUiState.Loaded)?.let { _uiState.value = it.copy(refreshing = true) }
 
-        when (val result = deviceRepository.getStatus()) {
+        val result = deviceRepository.getStatus()
+        if (_uiState.value is MainUiState.Unpaired) return // unpaired while this was in flight
+
+        when (result) {
             is ApiResult.Success -> _uiState.value = MainUiState.Loaded(result.data)
             is ApiResult.Error -> {
                 _uiState.value = if (deviceRepository.pairState.value is PairState.Unpaired) {
                     MainUiState.Unpaired
                 } else {
-                    MainUiState.Error(result.message)
+                    // One failed poll shouldn't hide a level we already know.
+                    (_uiState.value as? MainUiState.Loaded)?.copy(refreshing = false, error = result.message)
+                        ?: MainUiState.Error(result.message)
                 }
             }
         }

@@ -107,13 +107,16 @@ fun PairingScreen(onPaired: () -> Unit) {
                             .fillMaxWidth()
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(16.dp)),
-                        paused = uiState is PairingUiState.Pairing,
+                        isActive = { viewModel.acceptsScans },
                         onQrCodeDetected = { raw ->
                             val payload = PairingPayload.parse(raw)
                             if (payload != null) viewModel.pair(payload) else viewModel.onUnrecognizedQrCode()
-                            payload != null
                         }
                     )
+                    if ((uiState as? PairingUiState.Error)?.pairingFailed == true) {
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = viewModel::reset) { Text("Scan again") }
+                    }
                 } else {
                     Text(
                         "Camera permission is needed to scan the QR code.",
@@ -126,7 +129,10 @@ fun PairingScreen(onPaired: () -> Unit) {
                 }
 
                 Spacer(Modifier.height(16.dp))
-                TextButton(onClick = { manualEntryMode = true }) {
+                TextButton(onClick = {
+                    viewModel.reset()
+                    manualEntryMode = true
+                }) {
                     Text("Enter device ID and secret manually")
                 }
             } else {
@@ -157,7 +163,10 @@ fun PairingScreen(onPaired: () -> Unit) {
                     Text("Pair")
                 }
                 Spacer(Modifier.height(8.dp))
-                TextButton(onClick = { manualEntryMode = false }) {
+                TextButton(onClick = {
+                    viewModel.reset()
+                    manualEntryMode = false
+                }) {
                     Text("Scan QR code instead")
                 }
             }
@@ -182,17 +191,13 @@ fun PairingScreen(onPaired: () -> Unit) {
 @Composable
 private fun QrScannerView(
     modifier: Modifier = Modifier,
-    paused: Boolean,
-    onQrCodeDetected: (String) -> Boolean
+    isActive: () -> Boolean,
+    onQrCodeDetected: (String) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val analyzer = remember { QrCodeAnalyzer(onQrCodeDetected) }
+    val analyzer = remember { QrCodeAnalyzer(isActive, onQrCodeDetected) }
     val previewView = remember { PreviewView(context) }
-
-    LaunchedEffect(paused) {
-        if (paused) analyzer.pause() else analyzer.resume()
-    }
 
     DisposableEffect(lifecycleOwner) {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)

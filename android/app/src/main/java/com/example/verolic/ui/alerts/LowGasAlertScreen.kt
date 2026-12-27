@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -31,11 +33,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.verolic.data.local.AlertSettingsStore
 import com.example.verolic.di.LocalAlertSettingsStore
+import com.example.verolic.di.LocalLowGasAlerter
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -44,15 +46,16 @@ fun LowGasAlertScreen(onBack: () -> Unit) {
     val store = LocalAlertSettingsStore.current
     val settings by store.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val alerter = LocalLowGasAlerter.current
 
     // Re-checked on resume so returning from system settings updates the warning.
-    var permissionGranted by remember { mutableStateOf(hasNotificationPermission(context)) }
+    var permissionGranted by remember { mutableStateOf(alerter.canNotify()) }
     LifecycleResumeEffect(Unit) {
-        permissionGranted = hasNotificationPermission(context)
+        permissionGranted = alerter.canNotify()
         onPauseOrDispose { }
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        permissionGranted = it
+        permissionGranted = alerter.canNotify()
     }
 
     // Local while dragging, persisted on release - avoids a prefs write per slider tick.
@@ -66,7 +69,9 @@ fun LowGasAlertScreen(onBack: () -> Unit) {
             )
         }
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp)) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(24.dp)
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Notify me when gas is low", modifier = Modifier.weight(1f))
                 Switch(
@@ -97,7 +102,7 @@ fun LowGasAlertScreen(onBack: () -> Unit) {
                 enabled = settings.enabled
             )
             Text(
-                "Checked roughly once an hour in the background. You'll get one notification " +
+                "Checked roughly every 15 minutes in the background. You'll get one notification " +
                     "each time the level drops below this, until the cylinder is replaced.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -116,10 +121,6 @@ fun LowGasAlertScreen(onBack: () -> Unit) {
         }
     }
 }
-
-/** Covers both the API 33+ runtime permission and the user blocking us in system settings. */
-fun hasNotificationPermission(context: Context): Boolean =
-    NotificationManagerCompat.from(context).areNotificationsEnabled()
 
 private fun appNotificationSettingsIntent(context: Context): Intent =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

@@ -9,30 +9,21 @@ import com.google.mlkit.vision.common.InputImage
 
 /**
  * Feeds camera frames to ML Kit's on-device barcode scanner and reports decoded values.
- * Once [onQrCodeDetected] accepts a value (returns true), stops reporting until [resume]
- * is called, so a code held in frame doesn't fire the callback repeatedly while a pairing
- * request is in flight. Rejected values keep the scanner running.
+ * Frames are skipped while [isActive] is false, so a code held in view doesn't fire the
+ * callback repeatedly while a pairing request is in flight.
  */
-class QrCodeAnalyzer(private val onQrCodeDetected: (String) -> Boolean) : ImageAnalysis.Analyzer {
+class QrCodeAnalyzer(
+    private val isActive: () -> Boolean,
+    private val onQrCodeDetected: (String) -> Unit
+) : ImageAnalysis.Analyzer {
 
     private val scanner = BarcodeScanning.getClient()
-
-    @Volatile
-    private var isPaused = false
-
-    fun pause() {
-        isPaused = true
-    }
-
-    fun resume() {
-        isPaused = false
-    }
 
     @SuppressLint("UnsafeOptInUsageError")
     @ExperimentalGetImage
     override fun analyze(imageProxy: ImageProxy) {
         val mediaImage = imageProxy.image
-        if (isPaused || mediaImage == null) {
+        if (!isActive() || mediaImage == null) {
             imageProxy.close()
             return
         }
@@ -40,10 +31,8 @@ class QrCodeAnalyzer(private val onQrCodeDetected: (String) -> Boolean) : ImageA
         val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
         scanner.process(image)
             .addOnSuccessListener { barcodes ->
-                if (!isPaused) {
-                    barcodes.firstNotNullOfOrNull { it.rawValue }?.let { value ->
-                        if (onQrCodeDetected(value)) isPaused = true
-                    }
+                if (isActive()) {
+                    barcodes.firstNotNullOfOrNull { it.rawValue }?.let(onQrCodeDetected)
                 }
             }
             .addOnCompleteListener {

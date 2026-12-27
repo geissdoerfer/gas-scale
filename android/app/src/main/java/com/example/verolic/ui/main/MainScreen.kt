@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,7 +35,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -41,11 +42,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.verolic.data.model.CylinderType
 import com.example.verolic.data.model.DeviceHealth
-import com.example.verolic.di.LocalAlertSettingsStore
 import com.example.verolic.di.LocalDeviceRepository
+import com.example.verolic.di.LocalLowGasAlerter
 import com.example.verolic.di.viewModelFactory
-import com.example.verolic.ui.alerts.hasNotificationPermission
 import com.example.verolic.ui.components.BatteryIndicator
+import com.example.verolic.ui.components.ConnectionLight
 import com.example.verolic.ui.components.GasGauge
 import com.example.verolic.ui.components.StatusBadge
 
@@ -66,16 +67,15 @@ fun MainScreen(
         if (uiState is MainUiState.Unpaired) onUnpaired()
     }
 
-    // Low-gas alerts default to on, so ask for the API 33+ notification permission up front
-    // rather than leaving the user to discover it in the alert settings screen.
-    val context = LocalContext.current
-    val alertSettingsStore = LocalAlertSettingsStore.current
+    // Battery alerts are always on and low-gas alerts default to on, so ask for the API 33+
+    // notification permission up front rather than leaving the user to discover it.
+    val alerter = LocalLowGasAlerter.current
     var askedForNotifications by rememberSaveable { mutableStateOf(false) }
     val notificationPermissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedForNotifications &&
-            alertSettingsStore.settings.value.enabled && !hasNotificationPermission(context)
+            !alerter.canNotify()
         ) {
             askedForNotifications = true
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -163,7 +163,10 @@ fun MainScreen(
 @Composable
 private fun MainContent(state: MainUiState.Loaded, onChangeCylinderType: () -> Unit) {
     val status = state.status
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.verticalScroll(rememberScrollState()).padding(24.dp)
+    ) {
         when (status.health) {
             DeviceHealth.NOT_CONFIGURED -> {
                 Text(
@@ -184,6 +187,8 @@ private fun MainContent(state: MainUiState.Loaded, onChangeCylinderType: () -> U
             else -> {
                 GasGauge(percentage = status.percentageRemaining, modifier = Modifier.size(220.dp))
                 CylinderTypeLabel(status.cylinderType)
+                Spacer(Modifier.height(12.dp))
+                ConnectionLight(connected = status.isConnected())
                 Spacer(Modifier.height(24.dp))
                 BatteryIndicator(percentage = status.batteryPercentage)
                 // Only worth a badge when something needs attention - "OK" is just noise.
@@ -192,6 +197,11 @@ private fun MainContent(state: MainUiState.Loaded, onChangeCylinderType: () -> U
                     StatusBadge(health = status.health)
                 }
             }
+        }
+
+        state.error?.let {
+            Spacer(Modifier.height(16.dp))
+            Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
         }
 
         if (state.refreshing) {

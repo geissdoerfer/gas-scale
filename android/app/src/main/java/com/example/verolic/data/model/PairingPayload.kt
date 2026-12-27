@@ -21,11 +21,16 @@ data class PairingPayload(val deviceId: String, val secret: String) {
             return if (trimmed.startsWith("$SCHEME://")) parseUri(trimmed) else parseColonSeparated(trimmed)
         }
 
+        // What generate_labels.py prints. Deliberately strict: anything that parses here is
+        // sent to our server, and Wi-Fi codes ("WIFI:S:...;P:...") contain colons too.
+        private val DEVICE_ID = Regex("[A-Za-z0-9._-]{1,50}")
+        private val SECRET = Regex("[A-Za-z0-9]{16,64}")
+
         /** Split on the first ":" - secrets are alphanumeric, see generate_labels.py. */
         private fun parseColonSeparated(raw: String): PairingPayload? {
             val deviceId = raw.substringBefore(':', missingDelimiterValue = "").trim()
             val secret = raw.substringAfter(':', missingDelimiterValue = "").trim()
-            if (deviceId.isEmpty() || secret.isEmpty()) return null
+            if (!DEVICE_ID.matches(deviceId) || !SECRET.matches(secret)) return null
             return PairingPayload(deviceId, secret)
         }
 

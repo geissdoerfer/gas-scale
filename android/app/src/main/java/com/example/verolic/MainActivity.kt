@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import com.example.verolic.di.LocalAlertSettingsStore
 import com.example.verolic.di.LocalDeviceRepository
+import com.example.verolic.di.LocalLowGasAlerter
 import com.example.verolic.ui.nav.VerolicNavHost
 import com.example.verolic.ui.theme.VerolicTheme
 
@@ -22,7 +23,8 @@ class MainActivity : ComponentActivity() {
             VerolicTheme {
                 CompositionLocalProvider(
                     LocalDeviceRepository provides deviceRepository,
-                    LocalAlertSettingsStore provides app.alertSettingsStore
+                    LocalAlertSettingsStore provides app.alertSettingsStore,
+                    LocalLowGasAlerter provides app.lowGasAlerter
                 ) {
                     VerolicNavHost(deviceRepository)
                 }

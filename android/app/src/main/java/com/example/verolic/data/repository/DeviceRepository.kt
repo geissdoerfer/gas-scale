@@ -8,6 +8,7 @@ import com.example.verolic.data.model.CylinderType
 import com.example.verolic.data.model.DeviceHealth
 import com.example.verolic.data.model.DeviceStatus
 import com.example.verolic.data.model.PairingPayload
+import com.example.verolic.data.model.parseServerTimestamp
 import com.example.verolic.data.network.ApiService
 import com.example.verolic.data.network.dto.CylinderUpdateRequestDto
 import com.example.verolic.data.network.dto.DevicePairRequestDto
@@ -15,6 +16,7 @@ import com.example.verolic.data.network.dto.DeviceStatusResponseDto
 import com.example.verolic.data.network.dto.ErrorResponseDto
 import com.example.verolic.notifications.LowGasAlerter
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import retrofit2.HttpException
 import java.io.IOException
@@ -29,16 +31,14 @@ class DeviceRepository(
     suspend fun pair(payload: PairingPayload): ApiResult<Unit> = safeCall {
         val response = apiService.pairDevice(DevicePairRequestDto(payload.deviceId, payload.secret))
         tokenStore.save(response.deviceId, response.accessToken)
+        lowGasAlerter.onPaired()
     }
 
-    suspend fun setCylinderType(type: CylinderType): ApiResult<DeviceStatus> = safeCall {
-        apiService.setCylinderType(CylinderUpdateRequestDto(type.apiValue)).toDomain()
-            .also(lowGasAlerter::onStatus)
+    suspend fun setCylinderType(type: CylinderType): ApiResult<DeviceStatus> = statusCall {
+        apiService.setCylinderType(CylinderUpdateRequestDto(type.apiValue))
     }
 
-    suspend fun getStatus(): ApiResult<DeviceStatus> = safeCall {
-        apiService.getStatus().toDomain().also(lowGasAlerter::onStatus)
-    }
+    suspend fun getStatus(): ApiResult<DeviceStatus> = statusCall { apiService.getStatus() }
 
     /** Purely local: clears the stored token. See android/app_plan.md §3.3 for why no
      * server call is needed - the pairing secret is static and reusable. */
@@ -47,18 +47,32 @@ class DeviceRepository(
         lowGasAlerter.reset()
     }
 
+    private suspend fun statusCall(block: suspend () -> DeviceStatusResponseDto): ApiResult<DeviceStatus> {
+        val token = tokenStore.accessToken
+        return safeCall {
+            block().toDomain().also {
+                // Unpaired while this was in flight: don't alert for a device we've dropped.
+                if (tokenStore.accessToken == token) lowGasAlerter.onStatus(it)
+            }
+        }
+    }
+
     private suspend fun <T> safeCall(block: suspend () -> T): ApiResult<T> {
+        val token = tokenStore.accessToken
         return try {
             ApiResult.Success(block())
         } catch (e: HttpException) {
-            if (e.code() == 401) {
-                // No refresh flow for a device token - if it's rejected, treat as unpaired.
-                tokenStore.clear()
-            }
-            ApiResult.Error(extractErrorMessage(e))
+            // No refresh flow for a device token - if it's rejected, treat as unpaired. Not if
+            // the token changed meanwhile, or if there was none (a wrong secret in pair()).
+            val pairingLost = e.code() == 401 && token != null && tokenStore.accessToken == token
+            if (pairingLost) unpair()
+            ApiResult.Error(extractErrorMessage(e), pairingLost)
         } catch (e: IOException) {
             Log.w(TAG, "Request failed", e)
             ApiResult.Error("Couldn't reach the server. Check your connection and try again.")
+        } catch (e: SerializationException) {
+            Log.w(TAG, "Unexpected response body", e)
+            ApiResult.Error("The server sent an unexpected response. Try again later.")
         }
     }
 
@@ -85,7 +99,7 @@ private fun DeviceStatusResponseDto.toDomain(): DeviceStatus = DeviceStatus(
     percentageRemaining = percentageRemaining,
     batteryPercentage = batteryPercentage,
     batteryVoltage = batteryVoltage,
-    lastUpdated = lastUpdated,
+    lastUpdatedMillis = parseServerTimestamp(lastUpdated),
     health = when (status) {
         "ok" -> DeviceHealth.OK
         "low_battery" -> DeviceHealth.LOW_BATTERY

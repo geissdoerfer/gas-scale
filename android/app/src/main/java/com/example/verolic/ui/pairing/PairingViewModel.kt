@@ -13,7 +13,8 @@ import kotlinx.coroutines.launch
 sealed interface PairingUiState {
     data object Idle : PairingUiState
     data object Pairing : PairingUiState
-    data class Error(val message: String) : PairingUiState
+    /** [pairingFailed]: an actual attempt was rejected, as opposed to an unrecognized QR code. */
+    data class Error(val message: String, val pairingFailed: Boolean) : PairingUiState
     data object Success : PairingUiState
 }
 
@@ -22,10 +23,27 @@ class PairingViewModel(private val deviceRepository: DeviceRepository) : ViewMod
     private val _uiState = MutableStateFlow<PairingUiState>(PairingUiState.Idle)
     val uiState: StateFlow<PairingUiState> = _uiState.asStateFlow()
 
-    /** For a scanned code that isn't a pairing payload. Doesn't override an in-flight pairing. */
+    /**
+     * Whether scanned codes should be acted on. After a failed attempt this stays false until
+     * [reset], or a label held in view would be retried in a loop. Read straight from the state
+     * per frame, not via recomposition, which can miss a Pairing state that fails instantly.
+     */
+    val acceptsScans: Boolean
+        get() = when (val state = _uiState.value) {
+            is PairingUiState.Idle -> true
+            is PairingUiState.Error -> !state.pairingFailed
+            is PairingUiState.Pairing, is PairingUiState.Success -> false
+        }
+
+    /** Dismisses an error, which lets scanning continue. */
+    fun reset() {
+        if (_uiState.value is PairingUiState.Error) _uiState.value = PairingUiState.Idle
+    }
+
+    /** For a scanned code that isn't a pairing payload. Scanning continues. */
     fun onUnrecognizedQrCode() {
-        if (_uiState.value is PairingUiState.Pairing) return
-        _uiState.value = PairingUiState.Error("That QR code isn't a Verolic device label.")
+        if (!acceptsScans) return
+        _uiState.value = PairingUiState.Error("That QR code isn't a Verolic device label.", pairingFailed = false)
     }
 
     fun pair(payload: PairingPayload) {
@@ -34,7 +52,7 @@ class PairingViewModel(private val deviceRepository: DeviceRepository) : ViewMod
         viewModelScope.launch {
             _uiState.value = when (val result = deviceRepository.pair(payload)) {
                 is ApiResult.Success -> PairingUiState.Success
-                is ApiResult.Error -> PairingUiState.Error(result.message)
+                is ApiResult.Error -> PairingUiState.Error(result.message, pairingFailed = true)
             }
         }
     }

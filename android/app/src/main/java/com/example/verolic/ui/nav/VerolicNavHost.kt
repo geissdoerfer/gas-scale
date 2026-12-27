@@ -39,20 +39,23 @@ fun VerolicNavHost(deviceRepository: DeviceRepository) {
         composable(Routes.CYLINDER_PICKER) {
             // This screen is reached two ways: right after pairing (no MAIN on the back
             // stack yet), or from MAIN's "change cylinder type" menu (MAIN already there).
-            val cameFromMain = navController.previousBackStackEntry?.destination?.route == Routes.MAIN
+            // Remembered, as the answer changes once this screen is popped but still animating out.
+            val cameFromMain = remember {
+                navController.previousBackStackEntry?.destination?.route == Routes.MAIN
+            }
 
             CylinderPickerScreen(
                 onDone = {
                     if (cameFromMain) {
-                        navController.popBackStack()
+                        navController.closeScreen(Routes.CYLINDER_PICKER)
                     } else {
                         navController.navigate(Routes.MAIN) {
-                            popUpTo(Routes.PAIRING) { inclusive = true }
+                            popUpTo(Routes.CYLINDER_PICKER) { inclusive = true }
                         }
                     }
                 },
                 onUnpaired = { navController.navigateToPairingFresh() },
-                onBack = if (cameFromMain) ({ navController.popBackStack() }) else null
+                onBack = if (cameFromMain) ({ navController.closeScreen(Routes.CYLINDER_PICKER) }) else null
             )
         }
         composable(Routes.MAIN) {
@@ -63,9 +66,15 @@ fun VerolicNavHost(deviceRepository: DeviceRepository) {
             )
         }
         composable(Routes.LOW_GAS_ALERT) {
-            LowGasAlertScreen(onBack = { navController.popBackStack() })
+            LowGasAlertScreen(onBack = { navController.closeScreen(Routes.LOW_GAS_ALERT) })
         }
     }
+}
+
+/** Unlike a bare popBackStack(), a second tap while [route] animates out is a no-op rather
+ * than popping the screen underneath as well. */
+private fun NavController.closeScreen(route: String) {
+    popBackStack(route, inclusive = true)
 }
 
 private fun NavController.navigateToPairingFresh() {

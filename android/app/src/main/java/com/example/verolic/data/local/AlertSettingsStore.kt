@@ -24,6 +24,16 @@ class AlertSettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_ALERTED, false)
         set(value) = prefs.edit().putBoolean(KEY_ALERTED, value).apply()
 
+    /** Same, for the "sensor stopped reporting" notification. Re-armed by a fresh reading. */
+    var staleAlerted: Boolean
+        get() = prefs.getBoolean(KEY_STALE_ALERTED, false)
+        set(value) = prefs.edit().putBoolean(KEY_STALE_ALERTED, value).apply()
+
+    /** Same, for the low battery notification. Re-armed once the battery is charged. */
+    var batteryAlerted: Boolean
+        get() = prefs.getBoolean(KEY_BATTERY_ALERTED, false)
+        set(value) = prefs.edit().putBoolean(KEY_BATTERY_ALERTED, value).apply()
+
     fun setEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
         _settings.value = _settings.value.copy(enabled = enabled)
@@ -50,5 +60,7 @@ class AlertSettingsStore(context: Context) {
         private const val KEY_ENABLED = "low_gas_enabled"
         private const val KEY_THRESHOLD = "low_gas_threshold"
         private const val KEY_ALERTED = "low_gas_alerted"
+        private const val KEY_BATTERY_ALERTED = "battery_alerted"
+        private const val KEY_STALE_ALERTED = "stale_alerted"
     }
 }
