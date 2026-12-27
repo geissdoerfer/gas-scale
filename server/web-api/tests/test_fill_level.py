@@ -6,7 +6,12 @@ from datetime import datetime, timedelta
 import pytest
 
 from src import models
-from src.fill_level import compute_fill_level_history, update_displayed_percentage
+from src.fill_level import (
+    compute_fill_level_history,
+    set_calibration,
+    set_cylinder_type,
+    update_displayed_percentage,
+)
 
 
 def make_device(db_session, device_id, cylinder_type="12kg", offset=0.0, gain=1.0):
@@ -59,6 +64,37 @@ class TestUpdateDisplayedPercentage:
 
         assert result == 50
         assert device.displayed_fill_percentage == 50
+
+    def test_cylinder_type_change_shows_small_increase(self, db_session):
+        device = make_device(db_session, "fl_type_change")
+        add_reading(db_session, device.device_id, datetime.utcnow(), raw_value=14.0)
+        assert update_displayed_percentage(db_session, device) == 0  # 12kg: empty
+
+        set_calibration(device, offset=-5.0, gain=1.0)  # 9kg
+        set_cylinder_type(device, "6kg")  # (9-8)/6 = 17% -> 15, within INCREASE_THRESHOLD
+
+        assert update_displayed_percentage(db_session, device) == 15
+
+    def test_calibration_change_shows_small_increase(self, db_session):
+        device = make_device(db_session, "fl_cal_change")
+        add_reading(db_session, device.device_id, datetime.utcnow(), raw_value=20.0)
+        assert update_displayed_percentage(db_session, device) == 50
+
+        set_calibration(device, offset=1.2, gain=1.0)
+
+        assert update_displayed_percentage(db_session, device) == 60
+
+    def test_reapplying_same_settings_keeps_hysteresis(self, db_session):
+        device = make_device(db_session, "fl_reapply")
+        t0 = datetime.utcnow()
+        add_reading(db_session, device.device_id, t0, raw_value=20.0)
+        assert update_displayed_percentage(db_session, device) == 50
+
+        set_cylinder_type(device, "12kg")
+        set_calibration(device, offset=0.0, gain=1.0)
+        add_reading(db_session, device.device_id, t0 + timedelta(minutes=10), raw_value=21.2)  # 60%
+
+        assert update_displayed_percentage(db_session, device) == 50
 
     def test_quantizes_to_nearest_5(self, db_session):
         device = make_device(db_session, "fl_quantize")

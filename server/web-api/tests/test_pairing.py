@@ -73,6 +73,20 @@ class TestCylinderType:
         assert data["cylinder_type"] == "12kg"
         assert data["status"] == "no_data"  # no sensor reading yet
 
+    def test_change_recomputes_percentage(self, client, device_auth_headers, sample_device, db_session):
+        db_session.add(models.SensorReading(
+            time=datetime.utcnow(), device_id=sample_device.device_id, raw_value=8.9, battery_voltage=4.0
+        ))
+        db_session.commit()
+
+        def set_type(cylinder_type):
+            return client.patch(
+                "/devices/me/cylinder", json={"cylinder_type": cylinder_type}, headers=device_auth_headers
+            ).json()["percentage_remaining"]
+
+        assert set_type("12kg") == 0
+        assert set_type("6kg") == 15  # (8.9-8)/6, not held at 0 by hysteresis
+
     def test_set_invalid_cylinder_type(self, client, device_auth_headers):
         response = client.patch(
             "/devices/me/cylinder",

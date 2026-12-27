@@ -73,6 +73,28 @@ def _apply_hysteresis(previous: Optional[int], quantized: int) -> int:
     return previous  # increase too small to trust yet
 
 
+def set_cylinder_type(device: models.Device, cylinder_type: str) -> None:
+    """
+    Change a device's cylinder type. Does not commit.
+
+    The displayed percentage was relative to the old type, so on an actual change it's
+    dropped - otherwise the hysteresis gate would treat a correct value up to
+    INCREASE_THRESHOLD points higher as noise and keep showing the old one.
+    """
+    if device.cylinder_type != cylinder_type:
+        device.displayed_fill_percentage = None
+    device.cylinder_type = cylinder_type
+
+
+def set_calibration(device: models.Device, offset: float, gain: float) -> None:
+    """Change a device's calibration. Does not commit. Drops the displayed percentage on
+    an actual change, for the same reason as set_cylinder_type."""
+    if (device.offset, device.gain) != (offset, gain):
+        device.displayed_fill_percentage = None
+    device.offset = offset
+    device.gain = gain
+
+
 def _median_filtered_weight_kg(db: Session, device: models.Device, at_time) -> Optional[float]:
     """
     Median calibrated weight (kg) over the trailing MEDIAN_WINDOW ending at at_time,

@@ -17,6 +17,7 @@ from src import schemas
 from src import auth
 from src.calibration import calibration_from_two_point, reading_to_dict
 from src.cylinder_specs import battery_percentage, LOW_BATTERY_VOLTAGE
+from src import fill_level
 from src.fill_level import update_displayed_percentage
 
 router = APIRouter(prefix="/devices", tags=["Devices"])
@@ -350,8 +351,7 @@ def update_device_calibration(
             detail="Device not found"
         )
 
-    device.offset = calibration.offset
-    device.gain = calibration.gain
+    fill_level.set_calibration(device, calibration.offset, calibration.gain)
 
     db.commit()
     db.refresh(device)
@@ -451,7 +451,7 @@ def set_cylinder_type(
     db: Session = Depends(get_db)
 ):
     """Set or change the cylinder type for the paired device (device-token authenticated)."""
-    current_device.cylinder_type = update.cylinder_type.value
+    fill_level.set_cylinder_type(current_device, update.cylinder_type.value)
     db.commit()
     db.refresh(current_device)
 
@@ -496,7 +496,7 @@ def set_device_cylinder_type(
 
     check_device_access(device_id, current_user, db)
 
-    device.cylinder_type = update.cylinder_type.value
+    fill_level.set_cylinder_type(device, update.cylinder_type.value)
     db.commit()
 
     return {"message": "Cylinder type updated successfully"}
