@@ -6,7 +6,7 @@ dashboard, and (via cylinder_specs.gas_percentage_remaining) the Android app's g
 percentage - goes through calculate_weight()/reading_to_dict() so the formula lives in
 exactly one place instead of being re-typed at each call site.
 
-Weight is always in kilograms (kg) - cylinder_specs.CYLINDER_SPECS (tare_kg/full_kg) is
+Weight is always in kilograms (kg) - devices.tare_kg and cylinder_specs.GAS_CAPACITY_KG are
 kg, so calibrating a device with a reference_weight in any other unit (e.g. grams) will
 silently produce a weight on the wrong scale, and gas_percentage_remaining's result will
 be nonsense (most often clamped to 0 or 100) even though nothing errors.

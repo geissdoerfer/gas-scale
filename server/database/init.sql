@@ -35,6 +35,7 @@ CREATE TABLE devices (
     -- explicitly; see database/migrations/002_*.sql.
     pairing_secret VARCHAR(64) DEFAULT md5(random()::text || clock_timestamp()::text) NOT NULL,
     cylinder_type VARCHAR(10),
+    tare_kg FLOAT,
     -- Stable, hysteresis-gated percentage shown to users - see
     -- fill_level.update_displayed_percentage. State, not a cache.
     displayed_fill_percentage INTEGER,
@@ -50,7 +51,8 @@ CREATE UNIQUE INDEX ix_devices_pairing_secret ON devices(pairing_secret);
 COMMENT ON COLUMN devices."offset" IS 'Calibration offset: raw_value + offset';
 COMMENT ON COLUMN devices.gain IS 'Calibration gain/scale factor: (raw_value + offset) * gain = weight';
 COMMENT ON COLUMN devices.pairing_secret IS 'Printed as a QR code on the device label; used by POST /devices/pair to self-pair without a user account. Static, not one-time-use.';
-COMMENT ON COLUMN devices.cylinder_type IS 'One of 3kg / 6kg / 12kg / 45kg. Null until the app completes onboarding.';
+COMMENT ON COLUMN devices.cylinder_type IS 'Gas capacity: one of 3kg / 5kg / 6kg / 7.5kg / 12.5kg / 50kg / 60kg. Null until set in the app or dashboard.';
+COMMENT ON COLUMN devices.tare_kg IS 'Empty weight of the attached cylinder in kg, entered by the user. Null until set; no fill level without it.';
 
 -- ===== USER DEVICE ACCESS TABLE =====
 CREATE TABLE user_device_access (

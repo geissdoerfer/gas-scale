@@ -196,7 +196,7 @@ def get_device(
             status_value = "ok"
 
     # Same stable, hysteresis-gated calculation as /devices/me/status - None until
-    # cylinder_type is set (app onboarding, or the admin UI) and there's at least one reading.
+    # cylinder_type and tare_kg are set (app or dashboard) and there's at least one reading.
     percentage_remaining = update_displayed_percentage(db, device)
 
     device_dict = {
@@ -209,6 +209,7 @@ def get_device(
         "latest_reading": latest_reading_dict,
         "status": status_value,
         "cylinder_type": device.cylinder_type,
+        "tare_kg": device.tare_kg,
         "percentage_remaining": percentage_remaining,
     }
 
@@ -371,10 +372,11 @@ def _build_device_status(device: models.Device, db: Session) -> dict:
         models.SensorReading.device_id == device.device_id
     ).order_by(desc(models.SensorReading.time)).first()
 
-    if device.cylinder_type is None:
+    if device.cylinder_type is None or device.tare_kg is None:
         return {
             "device_id": device.device_id,
-            "cylinder_type": None,
+            "cylinder_type": device.cylinder_type,
+            "tare_kg": device.tare_kg,
             "percentage_remaining": None,
             "battery_percentage": None,
             "battery_voltage": latest.battery_voltage if latest else None,
@@ -386,6 +388,7 @@ def _build_device_status(device: models.Device, db: Session) -> dict:
         return {
             "device_id": device.device_id,
             "cylinder_type": device.cylinder_type,
+            "tare_kg": device.tare_kg,
             "percentage_remaining": None,
             "battery_percentage": None,
             "battery_voltage": None,
@@ -406,6 +409,7 @@ def _build_device_status(device: models.Device, db: Session) -> dict:
     return {
         "device_id": device.device_id,
         "cylinder_type": device.cylinder_type,
+        "tare_kg": device.tare_kg,
         "percentage_remaining": percentage_remaining,
         "battery_percentage": battery_pct,
         "battery_voltage": latest.battery_voltage,
@@ -450,8 +454,8 @@ def set_cylinder_type(
     current_device: models.Device = Depends(get_current_device),
     db: Session = Depends(get_db)
 ):
-    """Set or change the cylinder type for the paired device (device-token authenticated)."""
-    fill_level.set_cylinder_type(current_device, update.cylinder_type.value)
+    """Set or change the cylinder type and tare weight for the paired device (device-token authenticated)."""
+    fill_level.set_cylinder(current_device, update.cylinder_type.value, update.tare_kg)
     db.commit()
     db.refresh(current_device)
 
@@ -482,9 +486,9 @@ def set_device_cylinder_type(
     db: Session = Depends(get_db)
 ):
     """
-    Set which cylinder is attached to a device - any user with access to the device,
+    Set which cylinder (type and tare weight) is attached to a device - any user with access to the device,
     not admin-only (this is "what's physically attached right now", not an
-    administrative setting). The same field the Android app's pairing flow sets via
+    administrative setting). The same fields the Android app's pairing flow sets via
     PATCH /devices/me/cylinder - whichever is used last wins.
     """
     device = db.query(models.Device).filter(models.Device.device_id == device_id).first()
@@ -496,7 +500,7 @@ def set_device_cylinder_type(
 
     check_device_access(device_id, current_user, db)
 
-    fill_level.set_cylinder_type(device, update.cylinder_type.value)
+    fill_level.set_cylinder(device, update.cylinder_type.value, update.tare_kg)
     db.commit()
 
-    return {"message": "Cylinder type updated successfully"}
+    return {"message": "Cylinder updated successfully"}

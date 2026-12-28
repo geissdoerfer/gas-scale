@@ -14,10 +14,14 @@ class UserRole(str, Enum):
 
 
 class CylinderType(str, Enum):
+    """Gas capacity - keep in sync with cylinder_specs.GAS_CAPACITY_KG."""
     KG_3 = "3kg"
+    KG_5 = "5kg"
     KG_6 = "6kg"
-    KG_12 = "12kg"
-    KG_45 = "45kg"
+    KG_7_5 = "7.5kg"
+    KG_12_5 = "12.5kg"
+    KG_50 = "50kg"
+    KG_60 = "60kg"
 
 
 # User Schemas
@@ -122,6 +126,7 @@ class DeviceResponse(DeviceBase):
     offset: float
     gain: float
     cylinder_type: Optional[CylinderType] = None
+    tare_kg: Optional[float] = None
     created_at: datetime
     updated_at: datetime
 
@@ -132,7 +137,7 @@ class DeviceWithLatestReading(DeviceResponse):
     latest_reading: Optional['SensorReadingResponse'] = None
     status: Optional[str] = "unknown"
     # Gas remaining, from the same calculation as /devices/me/status - None until
-    # cylinder_type is set (app onboarding or the admin UI) and there's at least one reading.
+    # cylinder_type and tare_kg are set (app or dashboard) and there's at least one reading.
     percentage_remaining: Optional[int] = None
 
 
@@ -169,11 +174,14 @@ class DevicePairResponse(BaseModel):
 
 class CylinderUpdateRequest(BaseModel):
     cylinder_type: CylinderType
+    # Required: it differs between cylinders of the same size, so there's no usable default.
+    tare_kg: float = Field(..., gt=0, le=100, description="Empty weight of the cylinder in kg")
 
 
 class DeviceStatusResponse(BaseModel):
     device_id: str
     cylinder_type: Optional[CylinderType] = None
+    tare_kg: Optional[float] = None
     percentage_remaining: Optional[int] = None
     battery_percentage: Optional[int] = None
     battery_voltage: Optional[float] = None

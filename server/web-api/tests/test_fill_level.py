@@ -9,17 +9,18 @@ from src import models
 from src.fill_level import (
     compute_fill_level_history,
     set_calibration,
-    set_cylinder_type,
+    set_cylinder,
     update_displayed_percentage,
 )
 
 
-def make_device(db_session, device_id, cylinder_type="12kg", offset=0.0, gain=1.0):
-    """12kg spec: tare=14.0kg, full=26.0kg, so weight_kg - 14 is the percentage span /12."""
+def make_device(db_session, device_id, cylinder_type="12.5kg", tare_kg=14.0, offset=0.0, gain=1.0):
+    """Defaults: percentage = (weight_kg - 14) / 12.5, before rounding to the nearest 5."""
     device = models.Device(
         device_id=device_id,
         pairing_secret=f"secret-{device_id}",
         cylinder_type=cylinder_type,
+        tare_kg=tare_kg,
         offset=offset,
         gain=gain,
     )
@@ -68,12 +69,30 @@ class TestUpdateDisplayedPercentage:
     def test_cylinder_type_change_shows_small_increase(self, db_session):
         device = make_device(db_session, "fl_type_change")
         add_reading(db_session, device.device_id, datetime.utcnow(), raw_value=14.0)
-        assert update_displayed_percentage(db_session, device) == 0  # 12kg: empty
+        assert update_displayed_percentage(db_session, device) == 0  # empty
 
         set_calibration(device, offset=-5.0, gain=1.0)  # 9kg
-        set_cylinder_type(device, "6kg")  # (9-8)/6 = 17% -> 15, within INCREASE_THRESHOLD
+        set_cylinder(device, "6kg", 8.0)  # (9-8)/6 = 17% -> 15, within INCREASE_THRESHOLD
 
         assert update_displayed_percentage(db_session, device) == 15
+
+    def test_tare_change_shows_small_increase(self, db_session):
+        device = make_device(db_session, "fl_tare_change")
+        add_reading(db_session, device.device_id, datetime.utcnow(), raw_value=20.25)
+        assert update_displayed_percentage(db_session, device) == 50
+
+        set_cylinder(device, "12.5kg", 13.0)  # 58% -> 60, within INCREASE_THRESHOLD
+
+        assert update_displayed_percentage(db_session, device) == 60
+
+    def test_no_tare_returns_none(self, db_session):
+        """Devices configured before the tare was user-entered."""
+        device = make_device(db_session, "fl_no_tare", tare_kg=None)
+        now = datetime.utcnow()
+        add_reading(db_session, device.device_id, now, raw_value=20.0)
+
+        assert update_displayed_percentage(db_session, device) is None
+        assert compute_fill_level_history(db_session, device, now - timedelta(hours=1), now) == []
 
     def test_calibration_change_shows_small_increase(self, db_session):
         device = make_device(db_session, "fl_cal_change")
@@ -90,7 +109,7 @@ class TestUpdateDisplayedPercentage:
         add_reading(db_session, device.device_id, t0, raw_value=20.0)
         assert update_displayed_percentage(db_session, device) == 50
 
-        set_cylinder_type(device, "12kg")
+        set_cylinder(device, "12.5kg", 14.0)
         set_calibration(device, offset=0.0, gain=1.0)
         add_reading(db_session, device.device_id, t0 + timedelta(minutes=10), raw_value=21.2)  # 60%
 
@@ -98,8 +117,8 @@ class TestUpdateDisplayedPercentage:
 
     def test_quantizes_to_nearest_5(self, db_session):
         device = make_device(db_session, "fl_quantize")
-        # weight=19 -> (19-14)/12*100 = 41.67 -> gas_percentage_remaining rounds to 42 -> nearest 5 is 40
-        add_reading(db_session, device.device_id, datetime.utcnow(), raw_value=19.0)
+        # weight=19.2 -> (19.2-14)/12.5*100 = 41.6 -> gas_percentage_remaining rounds to 42 -> nearest 5 is 40
+        add_reading(db_session, device.device_id, datetime.utcnow(), raw_value=19.2)
 
         result = update_displayed_percentage(db_session, device)
 

@@ -163,7 +163,7 @@ def get_dashboard(
                 status_value = "ok"
 
         # Same stable, hysteresis-gated calculation as /devices/me/status - None until
-        # cylinder_type is set (app onboarding) and there's at least one reading.
+        # cylinder_type and tare_kg are set (app or dashboard) and there's at least one reading.
         percentage_remaining = update_displayed_percentage(db, device)
 
         dashboard_devices.append({
@@ -176,6 +176,7 @@ def get_dashboard(
             "latest_reading": latest_reading_dict,
             "status": status_value,
             "cylinder_type": device.cylinder_type,
+            "tare_kg": device.tare_kg,
             "percentage_remaining": percentage_remaining,
         })
 

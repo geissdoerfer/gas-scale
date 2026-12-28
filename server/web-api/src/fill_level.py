@@ -73,22 +73,23 @@ def _apply_hysteresis(previous: Optional[int], quantized: int) -> int:
     return previous  # increase too small to trust yet
 
 
-def set_cylinder_type(device: models.Device, cylinder_type: str) -> None:
+def set_cylinder(device: models.Device, cylinder_type: str, tare_kg: float) -> None:
     """
-    Change a device's cylinder type. Does not commit.
+    Change a device's cylinder type and tare weight. Does not commit.
 
-    The displayed percentage was relative to the old type, so on an actual change it's
+    The displayed percentage was relative to the old values, so on an actual change it's
     dropped - otherwise the hysteresis gate would treat a correct value up to
     INCREASE_THRESHOLD points higher as noise and keep showing the old one.
     """
-    if device.cylinder_type != cylinder_type:
+    if (device.cylinder_type, device.tare_kg) != (cylinder_type, tare_kg):
         device.displayed_fill_percentage = None
     device.cylinder_type = cylinder_type
+    device.tare_kg = tare_kg
 
 
 def set_calibration(device: models.Device, offset: float, gain: float) -> None:
     """Change a device's calibration. Does not commit. Drops the displayed percentage on
-    an actual change, for the same reason as set_cylinder_type."""
+    an actual change, for the same reason as set_cylinder."""
     if (device.offset, device.gain) != (offset, gain):
         device.displayed_fill_percentage = None
     device.offset = offset
@@ -123,10 +124,10 @@ def update_displayed_percentage(db: Session, device: models.Device) -> Optional[
     Recompute a device's stable, hysteresis-gated fill percentage from its recent
     readings, persist it (commits), and return it.
 
-    None if there's no cylinder_type set yet, or no usable weight data at all (neither
+    None if the cylinder type or tare isn't set yet, or no usable weight data at all (neither
     case changes any previously displayed value - there's simply nothing new to show).
     """
-    if not device.cylinder_type:
+    if not device.cylinder_type or device.tare_kg is None:
         return None
 
     latest = db.query(models.SensorReading).filter(
@@ -140,7 +141,7 @@ def update_displayed_percentage(db: Session, device: models.Device) -> Optional[
     if filtered_weight is None:
         return device.displayed_fill_percentage
 
-    raw_pct = gas_percentage_remaining(filtered_weight, device.cylinder_type)
+    raw_pct = gas_percentage_remaining(filtered_weight, device.cylinder_type, device.tare_kg)
     if raw_pct is None:
         return device.displayed_fill_percentage
 
@@ -164,9 +165,9 @@ def compute_fill_level_history(
     the median filter and the hysteresis gate both have real context right at the start
     of the range, instead of starting cold.
 
-    Returns [] if there's no cylinder_type set, or no readings at all in range.
+    Returns [] if the cylinder type or tare isn't set, or no readings at all in range.
     """
-    if not device.cylinder_type:
+    if not device.cylinder_type or device.tare_kg is None:
         return []
 
     readings = db.query(models.SensorReading).filter(
@@ -197,7 +198,7 @@ def compute_fill_level_history(
         if not weights:
             continue  # no usable weight yet - displayed value (if any) is unchanged
 
-        raw_pct = gas_percentage_remaining(median(weights), device.cylinder_type)
+        raw_pct = gas_percentage_remaining(median(weights), device.cylinder_type, device.tare_kg)
         if raw_pct is None:
             continue
 

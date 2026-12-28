@@ -184,7 +184,8 @@ class TestDashboard:
         device = models.Device(
             device_id="cylinder_device_001",
             pairing_secret="dashboard-cylinder-secret",
-            cylinder_type="12kg",  # tare=14.0kg, full=26.0kg
+            cylinder_type="12.5kg",
+            tare_kg=14.0,
         )
         db_session.add(device)
         db_session.commit()
@@ -202,7 +203,7 @@ class TestDashboard:
         assert response.status_code == 200
         data = next(d for d in response.json()["devices"] if d["device_id"] == "cylinder_device_001")
 
-        assert data["cylinder_type"] == "12kg"
+        assert data["cylinder_type"] == "12.5kg"
         assert data["percentage_remaining"] == 50
 
     def test_dashboard_percentage_none_without_cylinder_type(self, client, auth_headers_admin, sample_device, sample_reading):
@@ -223,7 +224,8 @@ class TestFillLevelHistory:
         device = models.Device(
             device_id="history_device_001",
             pairing_secret="history-secret",
-            cylinder_type="12kg",  # tare=14.0kg, full=26.0kg
+            cylinder_type="12.5kg",
+            tare_kg=14.0,
         )
         db_session.add(device)
         db_session.commit()
@@ -258,7 +260,8 @@ class TestFillLevelHistory:
         device = models.Device(
             device_id="history_device_tz",
             pairing_secret="history-secret-tz",
-            cylinder_type="12kg",
+            cylinder_type="12.5kg",
+            tare_kg=14.0,
         )
         db_session.add(device)
         db_session.commit()

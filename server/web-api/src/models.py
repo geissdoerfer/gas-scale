@@ -44,9 +44,11 @@ class Device(Base):
         String(64), unique=True, nullable=False, index=True,
         default=lambda: secrets.token_hex(16)
     )
-    # One of "3kg" / "6kg" / "12kg" / "45kg" (schemas.CylinderType), null until the
-    # app completes onboarding. Drives the server-side gas percentage calculation.
+    # Gas capacity, one of schemas.CylinderType's values, and the empty cylinder's weight
+    # as entered by the user. Null until set in the app or dashboard. Both are needed for
+    # the server-side gas percentage calculation.
     cylinder_type = Column(String(10), nullable=True)
+    tare_kg = Column(Float, nullable=True)
     # The stable, hysteresis-gated percentage actually shown to users (see
     # fill_level.update_displayed_percentage) - null until there's a reading to compute
     # one from. This is state, not a cache: it only moves down freely, and only jumps up

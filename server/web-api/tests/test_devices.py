@@ -90,7 +90,8 @@ class TestGetDevice:
         device = models.Device(
             device_id="detail_cylinder_001",
             pairing_secret="detail-cylinder-secret",
-            cylinder_type="12kg",  # tare=14.0kg, full=26.0kg
+            cylinder_type="12.5kg",
+            tare_kg=14.0,
         )
         db_session.add(device)
         db_session.commit()
@@ -107,7 +108,7 @@ class TestGetDevice:
         assert response.status_code == 200
         data = response.json()
 
-        assert data["cylinder_type"] == "12kg"
+        assert data["cylinder_type"] == "12.5kg"
         assert data["percentage_remaining"] == 50
 
     def test_get_device_percentage_none_without_cylinder_type(self, client, auth_headers_admin, sample_device, sample_reading):
@@ -532,7 +533,7 @@ class TestSetCylinderType:
     def test_set_cylinder_type_as_admin(self, client, auth_headers_admin, sample_device):
         response = client.patch(
             f"/devices/{sample_device.device_id}/cylinder",
-            json={"cylinder_type": "6kg"},
+            json={"cylinder_type": "6kg", "tare_kg": 8.0},
             headers=auth_headers_admin,
         )
         assert response.status_code == 200
@@ -550,7 +551,7 @@ class TestSetCylinderType:
 
         response = client.patch(
             f"/devices/{sample_device.device_id}/cylinder",
-            json={"cylinder_type": "12kg"},
+            json={"cylinder_type": "12.5kg", "tare_kg": 14.0},
             headers=auth_headers_user,
         )
         assert response.status_code == 200
@@ -558,7 +559,7 @@ class TestSetCylinderType:
     def test_set_cylinder_type_as_user_without_access(self, client, auth_headers_user, sample_device):
         response = client.patch(
             f"/devices/{sample_device.device_id}/cylinder",
-            json={"cylinder_type": "12kg"},
+            json={"cylinder_type": "12.5kg", "tare_kg": 14.0},
             headers=auth_headers_user,
         )
         assert response.status_code == 403
@@ -566,7 +567,7 @@ class TestSetCylinderType:
     def test_set_cylinder_type_invalid_value(self, client, auth_headers_admin, sample_device):
         response = client.patch(
             f"/devices/{sample_device.device_id}/cylinder",
-            json={"cylinder_type": "99kg"},
+            json={"cylinder_type": "99kg", "tare_kg": 8.0},
             headers=auth_headers_admin,
         )
         assert response.status_code == 422
@@ -574,7 +575,7 @@ class TestSetCylinderType:
     def test_set_cylinder_type_nonexistent_device(self, client, auth_headers_admin):
         response = client.patch(
             "/devices/does-not-exist/cylinder",
-            json={"cylinder_type": "6kg"},
+            json={"cylinder_type": "6kg", "tare_kg": 8.0},
             headers=auth_headers_admin,
         )
         assert response.status_code == 404

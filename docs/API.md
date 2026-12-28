@@ -622,19 +622,22 @@ Pair with a device using its ID and pairing secret (scanned from its QR code, or
 
 ### PATCH /devices/me/cylinder
 
-Set or change the gas cylinder type currently on the paired device.
+Set or change the gas cylinder (size and empty weight) currently on the paired device.
 
 **Permissions:** Device token (from `POST /devices/pair`)
 
 **Request:**
 ```json
 {
-  "cylinder_type": "12kg"
+  "cylinder_type": "12.5kg",
+  "tare_kg": 13.4
 }
 ```
-Allowed values: `"3kg"`, `"6kg"`, `"12kg"`, `"45kg"`.
+Both fields are required. `cylinder_type` is the gas capacity: `"3kg"`, `"5kg"`, `"6kg"`,
+`"7.5kg"`, `"12.5kg"`, `"50kg"` or `"60kg"`. `tare_kg` is the empty weight of the cylinder
+in kg, above 0 and at most 100.
 
-**Response (200):** same shape as `GET /devices/me/status` below, reflecting the new type.
+**Response (200):** same shape as `GET /devices/me/status` below, reflecting the new cylinder.
 
 ---
 
@@ -649,7 +652,8 @@ app polls for its main gauge screen — the percentage is always computed server
 ```json
 {
   "device_id": "device_001",
-  "cylinder_type": "12kg",
+  "cylinder_type": "12.5kg",
+  "tare_kg": 13.4,
   "percentage_remaining": 63,
   "battery_percentage": 82,
   "battery_voltage": 12.4,
@@ -661,12 +665,13 @@ app polls for its main gauge screen — the percentage is always computed server
 `status` is one of:
 - `ok` - normal operation
 - `low_battery` - `battery_voltage` below 11.5V
-- `not_configured` - `cylinder_type` hasn't been set yet (`percentage_remaining` is `null`)
+- `not_configured` - `cylinder_type` or `tare_kg` hasn't been set yet (`percentage_remaining` is `null`)
 - `no_data` - no sensor reading received yet (`percentage_remaining` is `null`)
 
-**Note:** the tare/full weight per cylinder size (`web-api/src/cylinder_specs.py`) and the
-battery voltage→percentage curve are placeholder estimates, not yet verified against real
-hardware — see the open questions in `android/app_plan.md`.
+The percentage is `(weight - tare_kg) / gas capacity`, clamped to 0–100.
+
+**Note:** the battery voltage→percentage curve is a standard single-cell estimate, not yet
+verified against real hardware.
 
 ---
 
@@ -866,7 +871,8 @@ Get dashboard summary: all accessible devices with latest readings.
   description: string | null;
   offset: number;
   gain: number;
-  cylinder_type: "3kg" | "6kg" | "12kg" | "45kg" | null;
+  cylinder_type: "3kg" | "5kg" | "6kg" | "7.5kg" | "12.5kg" | "50kg" | "60kg" | null;
+  tare_kg: number | null;
   created_at: string; // ISO 8601
   updated_at: string; // ISO 8601
 }

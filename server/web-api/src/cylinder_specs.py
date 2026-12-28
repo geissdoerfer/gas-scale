@@ -1,26 +1,22 @@
 """
-Cylinder capacity reference table and percentage calculations for the Android app's
-account-less pairing flow (see android/app_plan.md).
+Cylinder sizes and percentage calculations for the Android app's account-less pairing
+flow (see android/app_plan.md) and the dashboard.
 
-The tare/full weights below are PLACEHOLDER estimates for common LPG cylinder sizes and
-have NOT been verified against real hardware or a specific manufacturer's cylinders.
-Confirm real values before trusting percentage_remaining in production.
+Only the gas capacity is fixed per size. The empty (tare) weight differs between
+cylinders of the same size, so the user enters it (devices.tare_kg).
 """
 
-from typing import List, NamedTuple, Optional, Tuple
+from typing import List, Optional, Tuple
 
-
-class CylinderSpec(NamedTuple):
-    tare_kg: float  # empty cylinder weight
-    full_kg: float  # gross weight (tare + nominal gas fill) when full
-
-
-# Keyed by schemas.CylinderType value.
-CYLINDER_SPECS: dict[str, CylinderSpec] = {
-    "3kg": CylinderSpec(tare_kg=5.5, full_kg=8.5),
-    "6kg": CylinderSpec(tare_kg=8.0, full_kg=14.0),
-    "12kg": CylinderSpec(tare_kg=14.0, full_kg=26.0),
-    "45kg": CylinderSpec(tare_kg=25.0, full_kg=70.0),
+# Nominal gas fill in kg when full. Keyed by schemas.CylinderType value.
+GAS_CAPACITY_KG: dict[str, float] = {
+    "3kg": 3.0,
+    "5kg": 5.0,
+    "6kg": 6.0,
+    "7.5kg": 7.5,
+    "12.5kg": 12.5,
+    "50kg": 50.0,
+    "60kg": 60.0,
 }
 
 # Single-cell Li-ion discharge curve, approximated as three linear segments (voltage,
@@ -43,18 +39,14 @@ LOW_BATTERY_VOLTAGE = 3.4
 
 
 def gas_percentage_remaining(
-    weight_kg: float, cylinder_type: Optional[str]
+    weight_kg: float, cylinder_type: Optional[str], tare_kg: Optional[float]
 ) -> Optional[int]:
-    """Percentage of usable gas remaining, clamped to [0, 100]. None if type is unknown."""
-    spec = CYLINDER_SPECS.get(cylinder_type) if cylinder_type else None
-    if spec is None:
+    """Percentage of gas remaining, clamped to [0, 100]. None if type or tare is unknown."""
+    capacity_kg = GAS_CAPACITY_KG.get(cylinder_type) if cylinder_type else None
+    if capacity_kg is None or tare_kg is None:
         return None
 
-    span = spec.full_kg - spec.tare_kg
-    if span <= 0:
-        return None
-
-    pct = (weight_kg - spec.tare_kg) / span * 100.0
+    pct = (weight_kg - tare_kg) / capacity_kg * 100.0
     return round(max(0.0, min(100.0, pct)))
 
 
