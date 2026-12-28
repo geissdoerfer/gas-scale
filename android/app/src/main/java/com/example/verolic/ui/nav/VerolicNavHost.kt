@@ -38,7 +38,7 @@ fun VerolicNavHost(deviceRepository: DeviceRepository) {
         }
         composable(Routes.CYLINDER_PICKER) {
             // This screen is reached two ways: right after pairing (no MAIN on the back
-            // stack yet), or from MAIN's "change cylinder type" menu (MAIN already there).
+            // stack yet), or from MAIN's "Change cylinder" menu (MAIN already there).
             // Remembered, as the answer changes once this screen is popped but still animating out.
             val cameFromMain = remember {
                 navController.previousBackStackEntry?.destination?.route == Routes.MAIN
@@ -60,7 +60,7 @@ fun VerolicNavHost(deviceRepository: DeviceRepository) {
         }
         composable(Routes.MAIN) {
             MainScreen(
-                onChangeCylinderType = { navController.navigate(Routes.CYLINDER_PICKER) },
+                onChangeCylinder = { navController.navigate(Routes.CYLINDER_PICKER) },
                 onLowGasAlert = { navController.navigate(Routes.LOW_GAS_ALERT) },
                 onUnpaired = { navController.navigateToPairingFresh() }
             )

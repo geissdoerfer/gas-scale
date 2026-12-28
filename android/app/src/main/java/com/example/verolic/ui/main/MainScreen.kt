@@ -53,7 +53,7 @@ import com.example.verolic.ui.components.StatusBadge
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
-    onChangeCylinderType: () -> Unit,
+    onChangeCylinder: () -> Unit,
     onLowGasAlert: () -> Unit,
     onUnpaired: () -> Unit
 ) {
@@ -96,10 +96,10 @@ fun MainScreen(
                         TextButton(onClick = { menuExpanded = true }) { Text("Menu") }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                             DropdownMenuItem(
-                                text = { Text("Change cylinder type") },
+                                text = { Text("Change cylinder") },
                                 onClick = {
                                     menuExpanded = false
-                                    onChangeCylinderType()
+                                    onChangeCylinder()
                                 }
                             )
                             DropdownMenuItem(
@@ -135,7 +135,7 @@ fun MainScreen(
                     Button(onClick = { viewModel.refresh() }) { Text("Retry") }
                 }
 
-                is MainUiState.Loaded -> MainContent(state, onChangeCylinderType)
+                is MainUiState.Loaded -> MainContent(state, onChangeCylinder)
 
                 is MainUiState.Unpaired -> Unit // navigating away via LaunchedEffect above
             }
@@ -161,7 +161,7 @@ fun MainScreen(
 }
 
 @Composable
-private fun MainContent(state: MainUiState.Loaded, onChangeCylinderType: () -> Unit) {
+private fun MainContent(state: MainUiState.Loaded, onChangeCylinder: () -> Unit) {
     val status = state.status
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -170,11 +170,11 @@ private fun MainContent(state: MainUiState.Loaded, onChangeCylinderType: () -> U
         when (status.health) {
             DeviceHealth.NOT_CONFIGURED -> {
                 Text(
-                    "Set up your cylinder type to see the gas level.",
+                    "Enter your cylinder's size and tare weight to see the gas level.",
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(16.dp))
-                Button(onClick = onChangeCylinderType) { Text("Choose cylinder type") }
+                Button(onClick = onChangeCylinder) { Text("Set up cylinder") }
             }
 
             DeviceHealth.NO_DATA -> {

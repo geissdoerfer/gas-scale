@@ -28,7 +28,7 @@ class DeviceStatusTest {
 
     @Test
     fun staleOnlyAfterLimit() {
-        val status = DeviceStatus(null, 40, null, null, expected, DeviceHealth.OK)
+        val status = DeviceStatus(null, null, 40, null, null, expected, DeviceHealth.OK)
         assertFalse(status.isStale(expected + DeviceStatus.STALE_AFTER_MILLIS))
         assertTrue(status.isStale(expected + DeviceStatus.STALE_AFTER_MILLIS + 1))
         assertFalse(status.copy(lastUpdatedMillis = null).isStale(expected))
@@ -36,7 +36,7 @@ class DeviceStatusTest {
 
     @Test
     fun connectedNeedsARecentReading() {
-        val status = DeviceStatus(null, 40, null, null, expected, DeviceHealth.OK)
+        val status = DeviceStatus(null, null, 40, null, null, expected, DeviceHealth.OK)
         assertTrue(status.isConnected(expected))
         assertFalse(status.isConnected(expected + DeviceStatus.STALE_AFTER_MILLIS + 1))
         assertFalse(status.copy(lastUpdatedMillis = null).isConnected(expected))

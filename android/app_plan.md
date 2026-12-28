@@ -41,26 +41,17 @@ needs its own auth path rather than reusing `/auth/login`.
 | Column | Type | Notes |
 |---|---|---|
 | `pairing_secret` | `VARCHAR(64)`, unique, not null | Random, generated at provisioning time, printed as the device's QR code. Static — not consumed/invalidated by pairing, so re-pairing (new phone, factory reset of the app) always works with the same label. |
-| `cylinder_type` | `VARCHAR(10)`, nullable | One of `3kg` / `6kg` / `12kg` / `45kg`. Null until the app completes step 2 of onboarding. |
+| `cylinder_type` | `VARCHAR(10)`, nullable | Gas capacity: `3kg` / `5kg` / `6kg` / `7.5kg` / `12.5kg` / `50kg` / `60kg`. Null until the app completes step 2 of onboarding. |
+| `tare_kg` | `FLOAT`, nullable | Empty cylinder weight entered by the user. No percentage without it. |
 
 Migration follows the style of `database/migrations/001_add_calibration.sql` (idempotent
 `ADD COLUMN IF NOT EXISTS`). `sensor_readings`, `users`, `user_device_access` are untouched —
 the existing admin/user system keeps working for ops purposes (support access, fleet
 provisioning) independent of this flow.
 
-A small **cylinder spec table**, keyed by `cylinder_type`, drives the percentage math:
-
-| type | tare (empty) kg | full (gross) kg | — |
-|---|---|---|---|
-| `3kg` | *TBD* | *TBD* | placeholder, needs real spec |
-| `6kg` | *TBD* | *TBD* | placeholder, needs real spec |
-| `12kg` | *TBD* | *TBD* | placeholder, needs real spec |
-| `45kg` | *TBD* | *TBD* | placeholder, needs real spec |
-
-**Open question — not guessed here:** actual tare/full weights for your specific cylinder
-brands/models. This table can start as a Python constant in the API (not a DB table — only
-4 fixed rows, no admin UI needed for it) and move to a real table later if sizes become
-configurable.
+The gas capacity per `cylinder_type` is a Python constant in the API
+(`cylinder_specs.GAS_CAPACITY_KG`). The tare weight differs between cylinders of the same
+size, so the user enters it.
 
 ### 2.2 Device-scoped auth (new, parallel to the existing user-JWT auth)
 
@@ -83,15 +74,16 @@ configurable.
 
 ### 2.3 Cylinder type + status endpoints (device-token protected)
 
-- **`PATCH /devices/me/cylinder`** — body `{cylinder_type}` (validated against the 4 allowed
-  values), updates the row for the calling device, returns the updated status (see below).
+- **`PATCH /devices/me/cylinder`** — body `{cylinder_type, tare_kg}` (both required, type validated against the
+  allowed values), updates the row for the calling device, returns the updated status (see below).
   Using `/devices/me/...` rather than `/devices/{device_id}/...` avoids the app needing to
   know/send its own ID once paired — the token already identifies it.
 - **`GET /devices/me/status`** — the one endpoint the main screen polls. Returns:
   ```json
   {
-    "cylinder_type": "12kg",
-    "percentage_remaining": 63,       // null if cylinder_type not yet set, or no reading yet
+    "cylinder_type": "12.5kg",
+    "tare_kg": 13.4,
+    "percentage_remaining": 63,       // null if type or tare not yet set, or no reading yet
     "battery_percentage": 82,          // see open question below
     "last_updated": "2026-09-13T10:02:00Z",
     "status": "ok"                     // ok | low_battery | not_configured | no_data
@@ -99,8 +91,8 @@ configurable.
   ```
   `percentage_remaining` computed server-side as today's calibration is:
   `weight = (raw_value + device.offset) * device.gain` (existing), then
-  `clamp((weight - tare_kg) / (full_kg - tare_kg) * 100, 0, 100)` using the cylinder spec
-  table from §2.1. The app never sees `raw_value`/`weight`/tare/full — only the final
+  `clamp((weight - tare_kg) / capacity_kg * 100, 0, 100)` using the capacity table from
+  §2.1. The app never sees `raw_value`/`weight` — only the final
   percentage, per your requirement that this calculation stay server-side.
 - **Battery: raw `battery_voltage` is stored today, not a percentage.** Showing a charge
   *percentage* (as you described) needs a voltage→percentage curve, which needs the battery
@@ -180,14 +172,14 @@ Single `:app` module, package-by-feature (`pairing`, `device`, `common/network`,
    (device ID, secret) as a fallback for damaged/unreadable labels. Either path calls
    `PairingRepository.pair(payload)`. On success → Cylinder picker (first-time) since
    `cylinder_type` is always null right after a fresh pair.
-3. **Cylinder picker** — 4 radio-style cards (3/6/12/45 kg). Calls
-   `DeviceRepository.setCylinderType(...)` on selection; on success → Main. Also reachable
-   from Main's menu to change the type later (pre-selects current value from `GET .../status`).
+3. **Cylinder picker** — the seven sizes plus a required tare weight field. Calls
+   `DeviceRepository.setCylinder(...)` on Save; on success → Main. Also reachable
+   from Main's menu to change the cylinder later (pre-fills current values from `GET .../status`).
 4. **Main** — big circular fill gauge (`percentage_remaining`) + battery indicator
    (`battery_percentage` or raw voltage, pending the open question in §2.3), last-updated
    timestamp, status badge for `low_battery` / `no_data`. Polls `GET /devices/me/status`
    every ~30s while visible (`repeatOnLifecycle(STARTED)`) plus pull-to-refresh. Overflow
-   menu: "Change cylinder type", "Unpair" (confirmation dialog first — this is destructive
+   menu: "Change cylinder", "Unpair" (confirmation dialog first — this is destructive
    from the user's point of view even though it's just local state).
 
 ### 3.6 Security notes
@@ -213,8 +205,7 @@ Single `:app` module, package-by-feature (`pairing`, `device`, `common/network`,
 
 ## 4. Open questions to resolve before/while building §2
 
-1. Real tare/full weight per cylinder type (3/6/12/45 kg) — needed for the percentage
-   formula; currently placeholders.
+1. ~~Real tare/full weight per cylinder type~~ — resolved: the user enters the tare.
 2. Battery: show a computed percentage (needs a voltage→charge curve) or raw voltage for MVP?
 3. Device token lifetime/refresh story — long-lived static token vs. some renewal mechanism.
 4. Whether `pairing_secret` ever needs rotation/revocation (support scenario: lost/stolen

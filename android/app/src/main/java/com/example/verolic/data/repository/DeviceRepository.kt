@@ -34,8 +34,8 @@ class DeviceRepository(
         lowGasAlerter.onPaired()
     }
 
-    suspend fun setCylinderType(type: CylinderType): ApiResult<DeviceStatus> = statusCall {
-        apiService.setCylinderType(CylinderUpdateRequestDto(type.apiValue))
+    suspend fun setCylinder(type: CylinderType, tareKg: Double): ApiResult<DeviceStatus> = statusCall {
+        apiService.setCylinder(CylinderUpdateRequestDto(type.apiValue, tareKg))
     }
 
     suspend fun getStatus(): ApiResult<DeviceStatus> = statusCall { apiService.getStatus() }
@@ -96,6 +96,7 @@ class DeviceRepository(
 
 private fun DeviceStatusResponseDto.toDomain(): DeviceStatus = DeviceStatus(
     cylinderType = CylinderType.fromApiValue(cylinderType),
+    tareKg = tareKg,
     percentageRemaining = percentageRemaining,
     batteryPercentage = batteryPercentage,
     batteryVoltage = batteryVoltage,

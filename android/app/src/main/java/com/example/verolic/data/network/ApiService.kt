@@ -15,7 +15,7 @@ interface ApiService {
     suspend fun pairDevice(@Body request: DevicePairRequestDto): DevicePairResponseDto
 
     @PATCH("devices/me/cylinder")
-    suspend fun setCylinderType(@Body request: CylinderUpdateRequestDto): DeviceStatusResponseDto
+    suspend fun setCylinder(@Body request: CylinderUpdateRequestDto): DeviceStatusResponseDto
 
     @GET("devices/me/status")
     suspend fun getStatus(): DeviceStatusResponseDto

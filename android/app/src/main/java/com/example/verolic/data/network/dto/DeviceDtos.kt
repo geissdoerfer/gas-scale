@@ -20,13 +20,15 @@ data class DevicePairResponseDto(
 
 @Serializable
 data class CylinderUpdateRequestDto(
-    @SerialName("cylinder_type") val cylinderType: String
+    @SerialName("cylinder_type") val cylinderType: String,
+    @SerialName("tare_kg") val tareKg: Double
 )
 
 @Serializable
 data class DeviceStatusResponseDto(
     @SerialName("device_id") val deviceId: String,
     @SerialName("cylinder_type") val cylinderType: String? = null,
+    @SerialName("tare_kg") val tareKg: Double? = null,
     @SerialName("percentage_remaining") val percentageRemaining: Int? = null,
     @SerialName("battery_percentage") val batteryPercentage: Int? = null,
     @SerialName("battery_voltage") val batteryVoltage: Double? = null,
