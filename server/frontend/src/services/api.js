@@ -91,7 +91,8 @@ export const devicesAPI = {
   delete: (deviceId) => api.delete(`/devices/${deviceId}`),
   calibrate: (deviceId, calibration) => api.patch(`/devices/${deviceId}/calibration`, calibration),
   previewCalibration: (reference) => api.post('/devices/calibration-preview', reference),
-  setCylinderType: (deviceId, cylinderType) => api.patch(`/devices/${deviceId}/cylinder`, { cylinder_type: cylinderType }),
+  setCylinder: (deviceId, cylinderType, tareKg) =>
+    api.patch(`/devices/${deviceId}/cylinder`, { cylinder_type: cylinderType, tare_kg: tareKg }),
   assign: (deviceId, userId) => api.post(`/devices/${deviceId}/assign`, { user_id: userId }),
   unassign: (deviceId, userId) => api.delete(`/devices/${deviceId}/unassign/${userId}`),
   getLatest: (deviceId) => api.get(`/devices/${deviceId}/latest`),

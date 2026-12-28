@@ -26,6 +26,7 @@
             <tr>
               <th>Device ID</th>
               <th>Cylinder</th>
+              <th>Tare (kg)</th>
               <th>Offset</th>
               <th>Gain</th>
               <th>Status</th>
@@ -36,6 +37,7 @@
             <tr v-for="device in devices" :key="device.id">
               <td>{{ device.device_id }}</td>
               <td>{{ device.cylinder_type || 'N/A' }}</td>
+              <td>{{ device.tare_kg ?? 'N/A' }}</td>
               <td>{{ device.offset }}</td>
               <td>{{ device.gain }}</td>
               <td>
@@ -43,7 +45,7 @@
               </td>
               <td>
                 <button @click="assignDevice(device)" class="btn-icon" title="Assign to user">👤</button>
-                <button @click="setCylinderType(device)" class="btn-icon" title="Set cylinder type">⛽</button>
+                <button @click="editCylinder(device)" class="btn-icon" title="Set cylinder">⛽</button>
                 <button @click="calibrateDevice(device)" class="btn-icon" title="Calibration">🎚️</button>
                 <button @click="deleteDevice(device)" class="btn-icon" title="Delete">🗑️</button>
               </td>
@@ -159,19 +161,25 @@
       </div>
     </div>
 
-    <!-- Cylinder Type Modal -->
+    <!-- Cylinder Modal -->
     <div v-if="settingCylinderDevice" class="modal" @click.self="closeCylinderModal">
       <div class="modal-content">
-        <h3>Set Cylinder Type: {{ settingCylinderDevice.device_id }}</h3>
+        <h3>Set Cylinder: {{ settingCylinderDevice.device_id }}</h3>
 
-        <form @submit.prevent="submitCylinderType">
+        <form @submit.prevent="submitCylinder">
           <div class="form-group">
-            <label class="form-label">Cylinder type</label>
+            <label class="form-label">Gas capacity</label>
             <select v-model="cylinderForm.cylinder_type" class="form-input" required>
               <option value="" disabled>Select cylinder...</option>
               <option v-for="type in cylinderTypes" :key="type" :value="type">{{ type }}</option>
             </select>
           </div>
+
+          <div class="form-group">
+            <label class="form-label">Tare weight (kg)</label>
+            <input v-model.number="cylinderForm.tare_kg" type="number" step="any" min="0.1" max="100" class="form-input" required />
+          </div>
+          <p class="field-hint">The empty weight, usually stamped on the cylinder. It can differ between cylinders of the same size.</p>
 
           <div class="modal-actions">
             <button type="button" @click="closeCylinderModal" class="btn btn-secondary">Cancel</button>
@@ -270,7 +278,7 @@ const importFile = ref(null)
 const importing = ref(false)
 const importResult = ref(null)
 
-const cylinderTypes = ['3kg', '6kg', '12kg', '45kg']
+const cylinderTypes = ['3kg', '5kg', '6kg', '7.5kg', '12.5kg', '50kg', '60kg']
 
 const deviceForm = ref({
   device_id: '',
@@ -292,6 +300,7 @@ const referenceForm = ref({
 
 const cylinderForm = ref({
   cylinder_type: '',
+  tare_kg: '',
 })
 
 const fetchDevices = async () => {
@@ -416,25 +425,29 @@ const submitReferenceCalculation = async () => {
   }
 }
 
-const setCylinderType = (device) => {
+const editCylinder = (device) => {
   settingCylinderDevice.value = device
-  cylinderForm.value = { cylinder_type: device.cylinder_type || '' }
+  cylinderForm.value = { cylinder_type: device.cylinder_type || '', tare_kg: device.tare_kg ?? '' }
 }
 
 const closeCylinderModal = () => {
   settingCylinderDevice.value = null
 }
 
-const submitCylinderType = async () => {
+const submitCylinder = async () => {
   settingCylinder.value = true
   error.value = ''
 
   try {
-    await devicesAPI.setCylinderType(settingCylinderDevice.value.device_id, cylinderForm.value.cylinder_type)
+    await devicesAPI.setCylinder(
+      settingCylinderDevice.value.device_id,
+      cylinderForm.value.cylinder_type,
+      cylinderForm.value.tare_kg
+    )
     closeCylinderModal()
     await fetchDevices()
   } catch (err) {
-    error.value = err.response?.data?.detail || 'Failed to set cylinder type'
+    error.value = err.response?.data?.detail || 'Failed to set cylinder'
   } finally {
     settingCylinder.value = false
   }

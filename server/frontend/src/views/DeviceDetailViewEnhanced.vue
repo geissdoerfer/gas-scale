@@ -43,6 +43,10 @@
               <span class="info-label">Cylinder Type:</span>
               <span class="info-value">{{ device.cylinder_type || 'Not set' }}</span>
             </div>
+            <div class="info-item">
+              <span class="info-label">Tare Weight:</span>
+              <span class="info-value">{{ device.tare_kg != null ? `${device.tare_kg} kg` : 'Not set' }}</span>
+            </div>
             <div v-if="device.percentage_remaining != null" class="info-item">
               <span class="info-label">Fill Level:</span>
               <span class="info-value">{{ device.percentage_remaining }}%</span>
